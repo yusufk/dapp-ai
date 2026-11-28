@@ -1,0 +1,226 @@
+"""
+One-Command Launcher for the Phase 3 Full-Stack Local dApp (`dapp/run_dapp.py`).
+
+Starts:
+  1. Local Hardhat Ethereum node on http://127.0.0.1:8545
+  2. Deploys ShardToken, ModelRegistry (real GPT-2 IPFS CIDs), StakingCourt, TicketBroker
+  3. Starts 4 independent pretrained GPT-2 worker processes (3 honest + 1 cheater)
+  4. Starts FastAPI Web Chat dApp server on http://127.0.0.1:8080
+
+Usage:
+  python3 dapp/run_dapp.py               # Interactive mode (open http://127.0.0.1:8080)
+  python3 dapp/run_dapp.py --smoke-test  # Automated full-stack end-to-end verification
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from typing import List
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+CONTRACTS_DIR = ROOT_DIR / "contracts"
+PROTO_DIR = ROOT_DIR / "prototype"
+DAPP_DIR = Path(__file__).resolve().parent
+SHARD_DIR = PROTO_DIR / "shards_gpt2"
+
+
+def wait_http(url: str, timeout: float = 45.0) -> None:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=3.0) as resp:
+                if resp.status < 500:
+                    return
+        except Exception:
+            time.sleep(0.25)
+    raise RuntimeError(f"Timed out waiting for {url}")
+
+
+def wait_rpc(url: str, timeout: float = 25.0) -> None:
+    deadline = time.time() + timeout
+    body = json.dumps({"jsonrpc": "2.0", "method": "eth_blockNumber", "params": [], "id": 1}).encode()
+    while time.time() < deadline:
+        try:
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=1.0) as resp:
+                if resp.status == 200:
+                    return
+        except Exception:
+            time.sleep(0.25)
+    raise RuntimeError(f"Timed out waiting for Hardhat JSON-RPC at {url}")
+
+
+def post_json(url: str, payload: dict, timeout: float = 60.0) -> dict:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Launch the full-stack local dapp-ai stack")
+    parser.add_argument("--smoke-test", action="store_true", help="Run automated E2E test and exit")
+    args = parser.parse_args()
+
+    # Ensure pretrained GPT-2 shards exist
+    if not (SHARD_DIR / "manifest.json").exists():
+        print("[0] Sharding pretrained GPT-2...")
+        subprocess.run([sys.executable, str(PROTO_DIR / "shard_gpt2.py")], check=True)
+
+    procs: List[subprocess.Popen] = []
+    try:
+        hh_env = {**os.environ, "CI": "true"}
+        print("[1/4] Starting local Hardhat Ethereum node on 127.0.0.1:8545...")
+        hh_proc = subprocess.Popen(
+            ["npx", "hardhat", "node", "--hostname", "127.0.0.1", "--port", "8545"],
+            cwd=str(CONTRACTS_DIR),
+            env=hh_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        procs.append(hh_proc)
+        wait_rpc("http://127.0.0.1:8545")
+
+        print("[2/4] Deploying ShardToken, ModelRegistry, StakingCourt, TicketBroker...")
+        subprocess.run(
+            ["npx", "hardhat", "run", str(DAPP_DIR / "deploy_local.js"), "--network", "localhost"],
+            cwd=str(CONTRACTS_DIR),
+            env=hh_env,
+            check=True,
+        )
+
+        print("[3/4] Starting 4 pretrained GPT-2 shard worker processes...")
+        worker_specs = [
+            (0, 18300, "gpt2-node-0", 0),
+            (1, 18301, "gpt2-node-1", 0),
+            (2, 18302, "gpt2-node-2", 0),
+            (1, 18303, "gpt2-node-1-cheater", 2),
+        ]
+        for stage, port, node_id, cheat in worker_specs:
+            p = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(PROTO_DIR / "worker.py"),
+                    "--shards",
+                    str(SHARD_DIR),
+                    "--stage",
+                    str(stage),
+                    "--port",
+                    str(port),
+                    "--node-id",
+                    node_id,
+                    "--cheat-skip",
+                    str(cheat),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            procs.append(p)
+        for _, port, _, _ in worker_specs:
+            wait_http(f"http://127.0.0.1:{port}/health")
+
+        print("[4/4] Starting dApp Web Server on http://127.0.0.1:8787...")
+        srv = subprocess.Popen(
+            [sys.executable, str(DAPP_DIR / "server.py")],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        procs.append(srv)
+        wait_http("http://127.0.0.1:8787/")
+
+        if args.smoke_test:
+            print("\n" + "=" * 72)
+            print("RUNNING FULL-STACK END-TO-END SMOKE TEST")
+            print("=" * 72)
+
+            # 1. Verify initial on-chain state
+            with urllib.request.urlopen("http://127.0.0.1:8787/api/state") as r:
+                init_state = json.loads(r.read().decode("utf-8"))
+            print(f"ModelRegistry on-chain: {init_state['model']['modelName']} ({len(init_state['model']['stageCids'])} IPFS stages)")
+            print(f"Initial user escrow:    {init_state['user']['escrowDepositShard']} SHARD")
+            print(f"Initial cheater stake:  {init_state['workers']['cheater1']['stakeShard']} SHARD")
+
+            # 2. Honest distributed chat -> TicketBroker payouts for all 3 stages
+            honest = post_json(
+                "http://127.0.0.1:8787/api/chat",
+                {
+                    "prompt": "Decentralized AI owned by ordinary people will",
+                    "max_tokens": 16,
+                    "use_cheater": False,
+                },
+            )
+            print(f"\n[Honest Chat] {honest['full_text']!r}")
+            print(
+                f"  Speed: {honest['metrics']['tokens_per_sec']} tok/s | "
+                f"INT8 compression: {honest['metrics']['compression_ratio']}x"
+            )
+            print(
+                f"  PoI Audit: cos={honest['audit']['cosine_similarity']}, "
+                f"rel_l2={honest['audit']['relative_l2_error']} -> passed={honest['audit']['passed']}"
+            )
+            print(f"  On-chain TicketBroker payouts: {len(honest['settlement']['payouts'])} txs")
+            for p in honest["settlement"]["payouts"]:
+                print(f"    -> {p['workerKey']} +{p['faceValueShard']} SHARD (tx={p['txHash'][:18]}...)")
+            assert honest["audit"]["passed"] is True
+            assert len(honest["settlement"]["payouts"]) == 3
+            assert float(honest["chain_state"]["user"]["escrowDepositShard"]) == 197.0
+
+            # 3. Cheating Stage-1 chat -> Residual-Delta PoI catches fraud -> live on-chain slash!
+            cheat = post_json(
+                "http://127.0.0.1:8787/api/chat",
+                {
+                    "prompt": "Decentralized AI owned by ordinary people will",
+                    "max_tokens": 12,
+                    "use_cheater": True,
+                },
+            )
+            print(
+                f"\n[Cheater Chat] PoI Audit: cos={cheat['audit']['cosine_similarity']}, "
+                f"rel_l2={cheat['audit']['relative_l2_error']} -> SLASH={cheat['audit']['slash_recommended']}"
+            )
+            slash_ev = cheat["settlement"]["slash_event"]
+            print(f"  LIVE ON-CHAIN SLASH TX: {slash_ev['txHash']}")
+            print(
+                f"  Cheater stake after slash: {cheat['chain_state']['workers']['cheater1']['stakeShard']} SHARD | "
+                f"Verifier balance: {cheat['chain_state']['verifier']['balanceShard']} SHARD (+100 SHARD bounty!)"
+            )
+            assert cheat["audit"]["passed"] is False
+            assert slash_ev["ok"] is True
+            assert float(cheat["chain_state"]["workers"]["cheater1"]["stakeShard"]) == 0.0
+            assert float(cheat["chain_state"]["verifier"]["balanceShard"]) == 400.0
+
+            print("\n" + "=" * 72)
+            print("FULL-STACK E2E SMOKE TEST PASSED (GPT-2 + IPFS + HARDHAT EVM)!")
+            print("=" * 72)
+        else:
+            print("\n🚀 dapp-ai is LIVE at http://127.0.0.1:8787  (Ctrl+C to stop)")
+            signal.pause()
+    except KeyboardInterrupt:
+        print("\nShutting down...")
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+
+
+if __name__ == "__main__":
+    main()

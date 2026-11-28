@@ -1,0 +1,335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>dapp-ai — Decentralized Sharded LLM Swarm</title>
+  <style>
+    :root {
+      --bg-light: #f6f8fa;
+      --bg-dark: #0d1117;
+      --surface-light: #ffffff;
+      --surface-dark: #161b22;
+      --border-light: #d0d7de;
+      --border-dark: #30363d;
+      --text-light: #1f2328;
+      --text-dark: #e6edf3;
+      --muted-light: #59636e;
+      --muted-dark: #8b949e;
+      --accent-light: #0969da;
+      --accent-dark: #58a6ff;
+      --ok-light: #1a7f37;
+      --ok-dark: #3fb950;
+      --danger-light: #cf222e;
+      --danger-dark: #f85149;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --accent: var(--accent-light);
+      --ok: var(--ok-light);
+      --danger: var(--danger-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --ok: var(--ok-dark);
+        --danger: var(--danger-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --danger: light-dark(var(--danger-light), var(--danger-dark));
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 1.25rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    .subtitle { color: var(--muted); font-size: 0.875rem; }
+    main {
+      max-width: 1120px;
+      margin: 1.5rem auto;
+      padding: 0 1.25rem 2.5rem;
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 1.25rem;
+    }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.15rem 1.25rem;
+    }
+    .card h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+    textarea {
+      width: 100%;
+      min-height: 84px;
+      padding: 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font: inherit;
+      resize: vertical;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+    label.toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.875rem;
+      cursor: pointer;
+    }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 0.55rem 1.1rem;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    .output-box {
+      margin-top: 1rem;
+      padding: 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      min-height: 92px;
+      white-space: pre-wrap;
+      font-size: 0.95rem;
+    }
+    .pill {
+      display: inline-block;
+      padding: 0.15rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+    }
+    .pill.ok { color: var(--ok); border-color: var(--ok); }
+    .pill.danger { color: var(--danger); border-color: var(--danger); }
+    .kv-list { display: grid; gap: 0.45rem; font-size: 0.85rem; }
+    .kv-row { display: flex; justify-content: space-between; gap: 0.75rem; border-bottom: 1px dashed var(--border); padding-bottom: 0.35rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; word-break: break-all; }
+    .stack { display: grid; gap: 1rem; }
+    .stage-grid { display: grid; gap: 0.55rem; margin-top: 0.5rem; }
+    .stage-item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.6rem 0.75rem;
+      background: var(--bg);
+      font-size: 0.82rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>dapp-ai — Decentralized Sharded LLM Swarm</h1>
+      <div class="subtitle">Pretrained GPT-2 (3 IPFS Shards) + Residual-Delta Proof-of-Inference + Ethereum L2 Smart Contracts</div>
+    </div>
+    <span id="status-pill" class="pill ok">Connected to Local Hardhat EVM</span>
+  </header>
+
+  <main>
+    <section class="stack">
+      <div class="card">
+        <h2>Distributed Inference Prompt</h2>
+        <form id="chat-form">
+          <textarea id="prompt-input" aria-label="Prompt">Decentralized artificial intelligence allows ordinary people to</textarea>
+          <div class="controls">
+            <label class="toggle">
+              <input type="checkbox" id="cheater-toggle">
+              <span>Route Stage 1 through <strong>Cheating Node</strong> (skips 2 layers → triggers on-chain slash)</span>
+            </label>
+            <button id="send-btn" type="submit">Run Distributed Inference</button>
+          </div>
+        </form>
+        <div id="output" class="output-box">Click "Run Distributed Inference" to stream tokens across 3 independent GPT-2 shard nodes and settle live on-chain tickets.</div>
+      </div>
+
+      <div class="card">
+        <h2>Last Execution Telemetry &amp; On-Chain Settlement</h2>
+        <div id="telemetry" class="kv-list">
+          <div class="subtitle">No prompt executed yet.</div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="stack">
+      <div class="card">
+        <h2>On-Chain Escrow &amp; PoI Verifier</h2>
+        <div id="chain-summary" class="kv-list">
+          <div class="subtitle">Loading Ethereum state...</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>ModelRegistry Shards &amp; Staked Workers</h2>
+        <div id="workers-list" class="stage-grid"></div>
+      </div>
+    </aside>
+  </main>
+
+  <script>
+    const outputEl = document.getElementById("output");
+    const telemetryEl = document.getElementById("telemetry");
+    const summaryEl = document.getElementById("chain-summary");
+    const workersEl = document.getElementById("workers-list");
+    const sendBtn = document.getElementById("send-btn");
+    const form = document.getElementById("chat-form");
+
+    function kvRow(label, value, extraClass = "") {
+      const row = document.createElement("div");
+      row.className = "kv-row";
+      const k = document.createElement("span");
+      k.style.color = "var(--muted)";
+      k.textContent = label;
+      const v = document.createElement("span");
+      v.className = extraClass;
+      v.textContent = value;
+      row.append(k, v);
+      return row;
+    }
+
+    function renderState(state) {
+      summaryEl.replaceChildren(
+        kvRow("Model (ModelRegistry)", `${state.model.modelName} (${state.model.licenseId})`),
+        kvRow("User TicketBroker Escrow", `${Number(state.user.escrowDepositShard).toFixed(2)} SHARD`, "mono"),
+        kvRow("Verifier Balance (Bounties)", `${Number(state.verifier.balanceShard).toFixed(2)} SHARD`, "mono"),
+        kvRow("Total SHARD Supply (BME)", `${Number(state.totalSupplyShard).toFixed(2)} SHARD`, "mono"),
+        kvRow("TicketBroker Contract", state.contracts.TicketBroker.slice(0, 18) + "…", "mono"),
+        kvRow("StakingCourt Contract", state.contracts.StakingCourt.slice(0, 18) + "…", "mono")
+      );
+
+      workersEl.replaceChildren();
+      for (const [key, w] of Object.entries(state.workers)) {
+        const div = document.createElement("div");
+        div.className = "stage-item";
+        const cid = state.model.stageCids[w.stage] || "";
+        const badge = w.active ? "ACTIVE" : "SLASHED";
+        const header = document.createElement("div");
+        header.style.display = "flex";
+        header.style.justifyContent = "space-between";
+        const title = document.createElement("strong");
+        title.textContent = `${w.nodeId} (Stage ${w.stage})`;
+        const pill = document.createElement("span");
+        pill.className = `pill ${w.active ? "ok" : "danger"}`;
+        pill.textContent = badge;
+        header.append(title, pill);
+
+        const meta = document.createElement("div");
+        meta.className = "mono";
+        meta.style.marginTop = "0.3rem";
+        meta.textContent = `Stake: ${w.stakeShard} SHARD | Earned: ${w.balanceShard} SHARD`;
+
+        const cidEl = document.createElement("div");
+        cidEl.className = "mono";
+        cidEl.style.color = "var(--muted)";
+        cidEl.textContent = `IPFS: ${cid.slice(0, 26)}…`;
+
+        div.append(header, meta, cidEl);
+        workersEl.appendChild(div);
+      }
+    }
+
+    async function refreshState() {
+      const res = await fetch("/api/state");
+      const data = await res.json();
+      renderState(data);
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      sendBtn.disabled = true;
+      outputEl.textContent = "Running distributed 3-node GPT-2 inference & on-chain settlement...";
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: document.getElementById("prompt-input").value,
+            max_tokens: 24,
+            use_cheater: document.getElementById("cheater-toggle").checked
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Request failed");
+
+        outputEl.textContent = data.full_text;
+        const rows = [
+          kvRow("Throughput", `${data.metrics.tokens_per_sec} tok/s (${data.metrics.generated_tokens} tokens in ${data.metrics.elapsed_sec}s)`),
+          kvRow("INT8 Wire Compression", `${data.metrics.compression_ratio}x (${data.metrics.wire_bytes_int8.toLocaleString()} B vs ${data.metrics.wire_bytes_fp32.toLocaleString()} B)`),
+          kvRow("Residual-Delta PoI Audit", `cos=${data.audit.cosine_similarity}, rel_l2=${data.audit.relative_l2_error} → ${data.audit.passed ? "PASSED" : "FRAUD DETECTED"}`, data.audit.passed ? "mono" : "mono"),
+          kvRow("TicketBroker Payouts", `${data.settlement.payouts.length} winning lottery tickets settled on-chain`)
+        ];
+        for (const p of data.settlement.payouts) {
+          rows.push(kvRow(`  ↳ ${p.workerKey}`, `+${p.faceValueShard} SHARD (tx ${p.txHash.slice(0, 14)}…)`, "mono"));
+        }
+        if (data.settlement.slash_event) {
+          const s = data.settlement.slash_event;
+          rows.push(
+            kvRow(
+              "StakingCourt Slash Event",
+              s.ok ? `SLASHED ${s.workerKey}! tx ${s.txHash.slice(0, 14)}…` : `${s.workerKey} already slashed (0 stake)`,
+              "mono"
+            )
+          );
+        }
+        telemetryEl.replaceChildren(...rows);
+        renderState(data.chain_state);
+      } catch (err) {
+        outputEl.textContent = `Error: ${err.message}`;
+      } finally {
+        sendBtn.disabled = false;
+      }
+    });
+
+    refreshState();
+  </script>
+</body>
+</html>
