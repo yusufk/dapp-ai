@@ -70,7 +70,8 @@ Decentralized AI has progressed rapidly between 2023 and 2026, yet existing syst
 
 | System | Compute Topology | Consumer Hardware Friendly? | Economic & Verification Layer | Core Limitation |
 | :--- | :--- | :--- | :--- | :--- |
-| **Petals** *(Borzunov et al., 2023)* | WAN pipeline parallelism over Hivemind DHT | **Yes** (layer shards on single GPUs) | None (volunteer academic swarm) | Chronic supply instability, high churn, zero Sybil or lazy-node protection. |
+| **Petals** *(Borzunov et al., 2023; `petals.dev`)* | WAN pipeline parallelism over Hivemind DHT | **Yes** (layer shards on single GPUs) | None (volunteer academic swarm) | Chronic supply instability, high churn, zero Sybil or lazy-node protection. |
+| **PeerLLM** *(Best Bytes AI; `peerllm.com`)* | Managed orchestrator routing across user-owned PCs/workstations | **Yes** (consumer GPUs/CPUs) | Platform credits & enterprise licensing (no permissionless L2 slashing) | Relies on a company-operated orchestrator rather than permissionless on-chain settlement, IPFS weight proofs, or cryptographic Proof-of-Inference. |
 | **Exo** | Local/LAN ring & pipeline sharding | **Yes** (MacBooks, gaming GPUs, phones) | None (trusted personal cluster) | Designed for single-owner LANs; cannot coordinate untrusted public peers. |
 | **Bittensor (TAO)** | Independent miners evaluated by subnet validators | **Low** (inference subnets favor full-model H100/A100 rigs) | Yuma Consensus ($TAO emissions) | Subjective validator scoring encourages weight-copying/collusion; high miner CapEx barrier. |
 | **Hyperbolic** | Decentralized GPU cloud + inference API | **Medium–Low** (full-model instance focus) | **Proof of Sampling (PoSP)** | Optimizes single-provider full-model serving rather than multi-peer sharded co-hosting. |
@@ -304,7 +305,7 @@ By combining **chunked pipeline parallelism**, **continuous multi-session batchi
 1. **Nakamoto, S. (2008).** *Bitcoin: A Peer-to-Peer Electronic Cash System.* (`https://bitcoin.org/bitcoin.pdf` / overview: `https://bitcoin.com.au/education/the-bitcoin-whitepaper/`)
 2. **Ethereum Foundation.** *Decentralized Applications (dApps) & Smart Contract Architecture.* (`https://ethereum.org/developers/docs/dapps/`)
 3. **Benet, J. / Protocol Labs (2014–2026).** *IPFS — Content Addressed, Versioned, P2P File System.* (`https://about.ipfs.io/`)
-4. **Borzunov, A., Ryabinin, M., Dettmers, T., et al. (2023).** *Petals: Collaborative Inference and Fine-Tuning of Large Models.* ACL 2023. (`arXiv:2209.01188`)
+4. **Borzunov, A., Ryabinin, M., Dettmers, T., et al. (2023).** *Petals: Collaborative Inference and Fine-Tuning of Large Models.* ACL 2023. (`arXiv:2209.01188` · `https://petals.dev/`)
 5. **Leviathan, Y., Kalman, M., & Matias, Y. (2023).** *Fast Inference from Transformers via Speculative Decoding.* ICML 2023. (`arXiv:2211.17192`)
 6. **Morris, J. X., Kuleshov, V., Shmatikov, V., & Rush, A. M. (2023).** *Text Embeddings Reveal (Almost) As Much As Text.* EMNLP 2023. (`arXiv:2310.06816`)
 7. **Micali, S., & Rivest, R. L. (2002).** *Micropayments Revisited.* CT-RSA 2002.
@@ -313,3 +314,4 @@ By combining **chunked pipeline parallelism**, **continuous multi-session batchi
 10. **Teutsch, J., & Reitwießner, C. (2019).** *A Scalable Verification Solution for Blockchains (TrueBit & the Verifier's Dilemma).* (`arXiv:1908.04756`)
 11. **Kwon, W., Li, Z., et al. (2023).** *Efficient Memory Management for Large Language Model Serving with PagedAttention (vLLM).* SOSP 2023.
 12. **Exo Labs (2024–2026).** *Exo: Run Your Own AI Cluster at Home with Everyday Devices.* (`https://github.com/exo-explore/exo`)
+13. **Best Bytes AI / PeerLLM.** *PeerLLM: Community-Powered Decentralized AI Inference Network.* (`https://www.peerllm.com/`)
