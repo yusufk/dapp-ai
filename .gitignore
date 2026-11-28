@@ -1,6 +1,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-prototype/shards/
+prototype/shards*/
+contracts/node_modules/
+contracts/artifacts/
+contracts/cache/
+contracts/typechain-types/
 *.safetensors
 .DS_Store

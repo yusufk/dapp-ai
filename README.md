@@ -1,20 +1,27 @@
-# Democratizing AI Ownership: Distributed LLM Hosting dApp
+# Democratizing AI Ownership: Distributed LLM Hosting dApp (`dapp-ai`)
 
-A research and architecture whitepaper proposing a decentralized application (dApp) for community-hosted, community-owned Large Language Models (LLMs).
+A research whitepaper and working end-to-end prototype for a decentralized application (dApp) enabling community-hosted, community-owned Large Language Models (LLMs).
 
-## Overview
+## Repository Structure
 
-Rather than concentrating frontier AI models inside a handful of centralized cloud providers, this architecture enables ordinary individuals to contribute consumer-grade hardware (e.g., 8–24 GB GPUs or Apple Silicon) to host partitioned shards of open-weights LLMs and earn Ethereum-based token rewards through **Proof of Useful Work (Proof-of-Inference)**.
+| Component | Path | Description |
+| :--- | :--- | :--- |
+| **Whitepaper (v0.2)** | [whitepaper.md](./whitepaper.md) | Full systems & cryptoeconomics paper: prior art, pipeline sharding, INT8 activation quantization, KV-cache failover, speculative rollback, Residual-Delta Proof-of-Inference, probabilistic micropayments, and unit economics. |
+| **Phase 1: Sharded LLM Swarm** | [prototype/](./prototype/README.md) | Runnable Python/PyTorch sharded inference engine with real IPFS CIDv1 weight hashing, 3.99× INT8 wire compression, mid-stream crash failover, atomic KV rollback, Residual-Delta PoI verification, and a live 3-node pretrained **GPT-2** English generation demo (`prototype/chat_demo.py`). |
+| **Phase 2: Ethereum L2 Contracts** | [contracts/](./contracts/README.md) | Solidity (`0.8.24`) + Hardhat suite implementing `ShardToken` (ERC-20 BME), `ModelRegistry` (IPFS CID manifests), `StakingCourt` (PoI slashing + Seeded Forced-Error Traps), and `TicketBroker` (single-escrow probabilistic micropayments). |
 
-The design combines:
-- **Bitcoin's** peer-to-peer incentive and Proof-of-Work ethos
-- **Ethereum Layer-2 dApps** for programmable staking, micropayment settlement, and democratic DAO governance
-- **IPFS** for immutable, content-addressed distribution of quantized model shards
-- **Pipeline-parallel sharding & Proof of Sampling** to make distributed inference practical and verifiable across heterogeneous consumer hardware
+## Quick Start
 
-## Read the Paper
+```bash
+# 1. Run Phase 1 synthetic 4-scenario verification suite (sharding, failover, KV rollback, PoI)
+python3 prototype/demo.py
 
-- [whitepaper.md](./whitepaper.md) — Full research & architecture paper (includes prior art analysis, LLM sharding strategies, verification protocol, tokenomics, risks, and phased roadmap).
+# 2. Run real pretrained GPT-2 English generation across 3 independent sharded worker nodes
+python3 prototype/chat_demo.py --prompt "Decentralized artificial intelligence allows ordinary people to"
+
+# 3. Compile and test Phase 2 Ethereum L2 smart contracts
+cd contracts && npm install && npm test
+```
 
 ## Author
 

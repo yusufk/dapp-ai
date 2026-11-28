@@ -39,8 +39,8 @@ class ProofOfInferenceVerifier:
     def __init__(
         self,
         shard_dir: Path,
-        tau_cos: float = 0.015,  # Requires cosine_sim >= 0.985
-        tau_rel: float = 0.08,   # Requires rel_l2 <= 0.08 (accounts for INT8 wire quant)
+        tau_cos: float = 0.05,   # Requires residual-delta cosine_sim >= 0.95
+        tau_rel: float = 0.20,   # Requires residual-delta rel_l2 <= 0.20 (accounts for INT8 wire quant)
     ) -> None:
         self.shard_dir = shard_dir
         self.tau_cos = tau_cos
@@ -76,11 +76,21 @@ class ProofOfInferenceVerifier:
         """
         stage = self._get_stage(stage_id)
         y_ref_all, _ = stage(x_in_full_history, past_kvs=None, cheat_skip_layers=0)
+        x_step = x_in_full_history[:, -step_slice_len:, :].reshape(-1).to(torch.float32)
         y_ref = y_ref_all[:, -step_slice_len:, :].reshape(-1).to(torch.float32)
         y_rep = unpack_tensor(reported_y_payload).reshape(-1).to(torch.float32)
 
-        cos_sim = torch.nn.functional.cosine_similarity(y_rep.unsqueeze(0), y_ref.unsqueeze(0)).item()
-        rel_l2 = (torch.norm(y_rep - y_ref, p=2) / (torch.norm(y_ref, p=2) + 1e-8)).item()
+        # Residual-Delta Verification: subtract the input identity shortcut X_i so
+        # large pretrained residual stream norms cannot mask skipped layers!
+        delta_ref = y_ref - x_step
+        delta_rep = y_rep - x_step
+
+        cos_sim = torch.nn.functional.cosine_similarity(
+            delta_rep.unsqueeze(0), delta_ref.unsqueeze(0)
+        ).item()
+        rel_l2 = (
+            torch.norm(delta_rep - delta_ref, p=2) / (torch.norm(delta_ref, p=2) + 1e-8)
+        ).item()
 
         passed = (cos_sim >= (1.0 - self.tau_cos)) and (rel_l2 <= self.tau_rel)
         reason = (
