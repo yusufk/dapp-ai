@@ -72,7 +72,10 @@ def post_json(url: str, payload: dict, timeout: float = 60.0) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Launch the full-stack local dapp-ai stack")
     parser.add_argument("--smoke-test", action="store_true", help="Run automated E2E test and exit")
+    parser.add_argument("--port", type=int, default=None, help="Web server port (default: 8787 interactive, 8788 smoke-test)")
     args = parser.parse_args()
+    web_port = args.port or (8788 if args.smoke_test else 8787)
+    base_url = f"http://127.0.0.1:{web_port}"
 
     # Ensure pretrained GPT-2 shards exist
     if not (SHARD_DIR / "manifest.json").exists():
@@ -133,15 +136,15 @@ def main() -> None:
         for _, port, _, _ in worker_specs:
             wait_http(f"http://127.0.0.1:{port}/health")
 
-        print("[4/4] Starting dApp Web Server on http://127.0.0.1:8787...")
+        print(f"[4/4] Starting dApp Web Server on {base_url}...")
         srv = subprocess.Popen(
-            [sys.executable, str(DAPP_DIR / "server.py")],
+            [sys.executable, str(DAPP_DIR / "server.py"), "--port", str(web_port)],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
         )
         procs.append(srv)
-        wait_http("http://127.0.0.1:8787/")
+        wait_http(f"{base_url}/")
 
         if args.smoke_test:
             print("\n" + "=" * 72)
@@ -149,7 +152,7 @@ def main() -> None:
             print("=" * 72)
 
             # 1. Verify initial on-chain state
-            with urllib.request.urlopen("http://127.0.0.1:8787/api/state") as r:
+            with urllib.request.urlopen(f"{base_url}/api/state") as r:
                 init_state = json.loads(r.read().decode("utf-8"))
             print(f"ModelRegistry on-chain: {init_state['model']['modelName']} ({len(init_state['model']['stageCids'])} IPFS stages)")
             print(f"Initial user escrow:    {init_state['user']['escrowDepositShard']} SHARD")
@@ -157,7 +160,7 @@ def main() -> None:
 
             # 2. Honest distributed chat -> TicketBroker payouts for all 3 stages
             honest = post_json(
-                "http://127.0.0.1:8787/api/chat",
+                f"{base_url}/api/chat",
                 {
                     "prompt": "Decentralized AI owned by ordinary people will",
                     "max_tokens": 16,
@@ -182,7 +185,7 @@ def main() -> None:
 
             # 3. Cheating Stage-1 chat -> Residual-Delta PoI catches fraud -> live on-chain slash!
             cheat = post_json(
-                "http://127.0.0.1:8787/api/chat",
+                f"{base_url}/api/chat",
                 {
                     "prompt": "Decentralized AI owned by ordinary people will",
                     "max_tokens": 12,
@@ -204,11 +207,25 @@ def main() -> None:
             assert float(cheat["chain_state"]["workers"]["cheater1"]["stakeShard"]) == 0.0
             assert float(cheat["chain_state"]["verifier"]["balanceShard"]) == 400.0
 
+            # 4. Drop-in OpenAI-compatible /v1/chat/completions endpoint check
+            oai = post_json(
+                f"{base_url}/v1/chat/completions",
+                {
+                    "model": "openai-community/gpt2",
+                    "messages": [{"role": "user", "content": "Open source AI models belong to"}],
+                    "max_tokens": 12,
+                },
+            )
+            print(f"\n[OpenAI /v1/chat/completions] assistant: {oai['choices'][0]['message']['content']!r}")
+            print(f"  Settled {len(oai['dapp_ai']['tx_hashes'])} on-chain TicketBroker txs via OpenAI API")
+            assert oai["object"] == "chat.completion"
+            assert len(oai["dapp_ai"]["tx_hashes"]) == 3
+
             print("\n" + "=" * 72)
-            print("FULL-STACK E2E SMOKE TEST PASSED (GPT-2 + IPFS + HARDHAT EVM)!")
+            print("FULL-STACK E2E SMOKE TEST PASSED (GPT-2 + IPFS + HARDHAT EVM + OPENAI API)!")
             print("=" * 72)
         else:
-            print("\n🚀 dapp-ai is LIVE at http://127.0.0.1:8787  (Ctrl+C to stop)")
+            print(f"\n🚀 dapp-ai is LIVE at {base_url}  (Ctrl+C to stop)")
             signal.pause()
     except KeyboardInterrupt:
         print("\nShutting down...")

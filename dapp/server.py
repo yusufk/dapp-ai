@@ -51,6 +51,18 @@ class ChatRequest(BaseModel):
     use_cheater: bool = False
 
 
+class OpenAIMessage(BaseModel):
+    role: str
+    content: str
+
+
+class OpenAIChatRequest(BaseModel):
+    model: str = "openai-community/gpt2"
+    messages: list[OpenAIMessage]
+    max_tokens: int = 24
+    temperature: float | None = 0.0
+
+
 def _run_bridge(*args: str) -> Dict[str, Any]:
     proc = subprocess.run(
         ["node", str(DAPP_DIR / "chain_bridge.js"), *args],
@@ -178,8 +190,67 @@ def chat(req: ChatRequest) -> Dict[str, Any]:
     }
 
 
+@app.get("/v1/models")
+def openai_list_models() -> Dict[str, Any]:
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": "openai-community/gpt2",
+                "object": "model",
+                "created": 1732800000,
+                "owned_by": "dapp-ai-swarm",
+            }
+        ],
+    }
+
+
+@app.post("/v1/chat/completions")
+def openai_chat_completions(req: OpenAIChatRequest) -> Dict[str, Any]:
+    """
+    Drop-in OpenAI-compatible `/v1/chat/completions` endpoint backed by the
+    3-node sharded GPT-2 swarm, Residual-Delta PoI, and live TicketBroker payouts.
+    """
+    if not req.messages:
+        raise HTTPException(status_code=400, detail="messages cannot be empty")
+    prompt = "\n".join(m.content.strip() for m in req.messages if m.content.strip())
+    result = chat(ChatRequest(prompt=prompt, max_tokens=req.max_tokens, use_cheater=False))
+    prompt_tokens = len(_enc.encode(prompt))
+    completion_tokens = result["metrics"]["generated_tokens"]
+    return {
+        "id": f"chatcmpl-dappai-{int(time.time() * 1000)}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": req.model,
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": result["completion"],
+                },
+                "finish_reason": "length",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
+        "dapp_ai": {
+            "metrics": result["metrics"],
+            "audit": result["audit"],
+            "tx_hashes": [p["txHash"] for p in result["settlement"]["payouts"]],
+        },
+    }
+
+
 def main() -> None:
-    uvicorn.run(app, host="127.0.0.1", port=8787, log_level="warning")
+    import argparse
+    p = argparse.ArgumentParser()
+    p.add_argument("--port", type=int, default=8787)
+    args = p.parse_args()
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

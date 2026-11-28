@@ -1,6 +1,9 @@
 # Democratizing AI Ownership: Distributed LLM Hosting dApp (`dapp-ai`)
 
-A research whitepaper and working end-to-end prototype for a decentralized application (dApp) enabling community-hosted, community-owned Large Language Models (LLMs).
+**Project Site:** https://yusufk.github.io/dapp-ai/  
+**Whitepaper (v0.2):** [whitepaper.md](./whitepaper.md)
+
+A research whitepaper and working end-to-end prototype for a decentralized application (dApp) enabling community-hosted, community-owned Large Language Models (LLMs), complete with a drop-in OpenAI-compatible `/v1/chat/completions` API.
 
 ## Progress & Roadmap
 
