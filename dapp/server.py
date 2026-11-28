@@ -43,6 +43,17 @@ _enc = tiktoken.get_encoding("gpt2")
 _verifier: ProofOfInferenceVerifier | None = None
 _nonce_lock = threading.Lock()
 _ticket_nonce = 100
+_stats_lock = threading.Lock()
+_network_stats: Dict[str, Any] = {
+    "started_at": time.time(),
+    "total_prompts": 0,
+    "total_tokens": 0,
+    "total_audits": 0,
+    "audits_passed": 0,
+    "slashes_executed": 0,
+    "avg_tps": 0.0,
+    "recent_events": [],
+}
 
 
 class ChatRequest(BaseModel):
@@ -93,6 +104,83 @@ def _get_verifier() -> ProofOfInferenceVerifier:
 @app.get("/", response_class=HTMLResponse)
 def index() -> str:
     return (DAPP_DIR / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/network", response_class=HTMLResponse)
+def network_explorer() -> str:
+    return (DAPP_DIR / "network.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/network")
+def get_network_telemetry() -> Dict[str, Any]:
+    """Live PeerLLM-style network explorer telemetry combining worker health, inference stats, and on-chain state."""
+    import urllib.request
+
+    try:
+        chain_state = _run_bridge("state")
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    worker_ports = {
+        "worker0": 18300,
+        "worker1": 18301,
+        "worker2": 18302,
+        "cheater1": 18303,
+    }
+    live_nodes = []
+    online_count = 0
+    latencies = []
+
+    for wkey, port in worker_ports.items():
+        w_chain = chain_state["workers"][wkey]
+        t0 = time.perf_counter()
+        online = False
+        cheat_skip = 0
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.6) as r:
+                h = json.loads(r.read().decode("utf-8"))
+                online = h.get("status") == "ok"
+                cheat_skip = int(h.get("cheat_skip_layers", 0))
+        except Exception:
+            online = False
+        ping_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        if online:
+            online_count += 1
+            latencies.append(ping_ms)
+
+        live_nodes.append(
+            {
+                "workerKey": wkey,
+                "nodeId": w_chain["nodeId"],
+                "stage": w_chain["stage"],
+                "port": port,
+                "online": online,
+                "activeOnChain": w_chain["active"],
+                "stakeShard": w_chain["stakeShard"],
+                "earnedShard": w_chain["balanceShard"],
+                "latencyMs": ping_ms if online else None,
+                "shardMb": 113.4,
+                "cheatSkipLayers": cheat_skip,
+                "ipfsCid": chain_state["model"]["stageCids"][w_chain["stage"]],
+            }
+        )
+
+    with _stats_lock:
+        snap = dict(_network_stats)
+        snap["recent_events"] = list(_network_stats["recent_events"][-12:])[::-1]
+
+    return {
+        "uptimeSec": round(time.time() - snap["started_at"], 1),
+        "nodesOnline": online_count,
+        "nodesTotal": len(live_nodes),
+        "avgLatencyMs": round(sum(latencies) / max(1, len(latencies)), 2),
+        "metrics": snap,
+        "model": chain_state["model"],
+        "user": chain_state["user"],
+        "verifier": chain_state["verifier"],
+        "totalSupplyShard": chain_state["totalSupplyShard"],
+        "nodes": live_nodes,
+    }
 
 
 @app.get("/api/state")
@@ -160,6 +248,33 @@ def chat(req: ChatRequest) -> Dict[str, Any]:
 
     chain_state = _run_bridge("state")
     compression = stats.uncompressed_fp32_bytes / max(1, stats.total_wire_bytes)
+    tps = round(max_tokens / max(1e-6, elapsed), 1)
+
+    with _stats_lock:
+        _network_stats["total_prompts"] += 1
+        _network_stats["total_tokens"] += max_tokens
+        _network_stats["total_audits"] += 1
+        if audit.passed:
+            _network_stats["audits_passed"] += 1
+        elif slash_event and slash_event.get("ok"):
+            _network_stats["slashes_executed"] += 1
+        n = _network_stats["total_prompts"]
+        _network_stats["avg_tps"] = round(
+            ((_network_stats["avg_tps"] * (n - 1)) + tps) / n, 1
+        )
+        _network_stats["recent_events"].append(
+            {
+                "ts": int(time.time()),
+                "promptPreview": prompt[:48],
+                "tokens": max_tokens,
+                "tps": tps,
+                "stage1Node": audit.node_id,
+                "poiPassed": audit.passed,
+                "relL2": round(audit.relative_l2_error, 4),
+                "payoutTxs": len(payouts),
+                "slashed": bool(slash_event and slash_event.get("ok")),
+            }
+        )
 
     return {
         "prompt": prompt,

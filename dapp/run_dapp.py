@@ -221,6 +221,17 @@ def main() -> None:
             assert oai["object"] == "chat.completion"
             assert len(oai["dapp_ai"]["tx_hashes"]) == 3
 
+            # 5. Live Network Explorer telemetry endpoint check
+            with urllib.request.urlopen(f"{base_url}/api/network") as r:
+                net = json.loads(r.read().decode("utf-8"))
+            print(
+                f"\n[Network Explorer /api/network] {net['nodesOnline']}/{net['nodesTotal']} nodes online | "
+                f"prompts={net['metrics']['total_prompts']} | slashes={net['metrics']['slashes_executed']}"
+            )
+            assert net["nodesOnline"] == 4
+            assert net["metrics"]["total_prompts"] == 3
+            assert net["metrics"]["slashes_executed"] == 1
+
             print("\n" + "=" * 72)
             print("FULL-STACK E2E SMOKE TEST PASSED (GPT-2 + IPFS + HARDHAT EVM + OPENAI API)!")
             print("=" * 72)

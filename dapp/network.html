@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>dapp-ai — Live Network Explorer</title>
+  <style>
+    :root {
+      --bg-light: #f6f8fa;
+      --bg-dark: #090d16;
+      --surface-light: #ffffff;
+      --surface-dark: #111827;
+      --border-light: #d0d7de;
+      --border-dark: #1f2937;
+      --text-light: #0f172a;
+      --text-dark: #f1f5f9;
+      --muted-light: #59636e;
+      --muted-dark: #94a3b8;
+      --accent-light: #2563eb;
+      --accent-dark: #60a5fa;
+      --ok-light: #15803d;
+      --ok-dark: #4ade80;
+      --danger-light: #cf222e;
+      --danger-dark: #f87171;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --border: var(--border-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --accent: var(--accent-light);
+      --ok: var(--ok-light);
+      --danger: var(--danger-light);
+
+      @media (prefers-color-scheme: dark) {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --border: var(--border-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --accent: var(--accent-dark);
+        --ok: var(--ok-dark);
+        --danger: var(--danger-dark);
+      }
+
+      @supports (color: light-dark(white, black)) {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --danger: light-dark(var(--danger-light), var(--danger-dark));
+      }
+
+      color-scheme: light dark;
+      accent-color: var(--accent);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 1rem 1.5rem;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+    header h1 { margin: 0; font-size: 1.15rem; }
+    .nav { display: flex; gap: 1rem; align-items: center; font-size: 0.9rem; font-weight: 600; }
+    .nav a { color: var(--accent); text-decoration: none; }
+    .nav a:hover { text-decoration: underline; }
+    main { max-width: 1140px; margin: 1.5rem auto; padding: 0 1.25rem 2.5rem; display: grid; gap: 1.25rem; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 0.9rem; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 1.1rem 1.2rem; }
+    .card h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+    .kpi-val { font-size: 1.6rem; font-weight: 800; color: var(--accent); }
+    .kpi-label { font-size: 0.8rem; color: var(--muted); margin-top: 0.2rem; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 0.6rem 0.7rem; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+    .pill {
+      display: inline-block;
+      padding: 0.12rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+    }
+    .pill.ok { color: var(--ok); border-color: var(--ok); }
+    .pill.danger { color: var(--danger); border-color: var(--danger); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>dapp-ai · Live Network Explorer</h1>
+      <div style="font-size: 0.82rem; color: var(--muted);">Real-time Swarm Topology, IPFS Shard Coverage &amp; Ethereum L2 Telemetry</div>
+    </div>
+    <nav class="nav">
+      <a href="/">Chat &amp; API</a>
+      <a href="/network">Network Explorer</a>
+      <span id="live-pill" class="pill ok">Live · 3s refresh</span>
+    </nav>
+  </header>
+
+  <main>
+    <section class="kpi-grid" id="kpi-grid"></section>
+
+    <section class="card">
+      <h2>Active Shard Nodes &amp; Pipeline Coverage</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Node ID</th>
+              <th>Stage</th>
+              <th>Status</th>
+              <th>Latency</th>
+              <th>Shard Size</th>
+              <th>Staked SHARD</th>
+              <th>Earned SHARD</th>
+              <th>IPFS CID</th>
+            </tr>
+          </thead>
+          <tbody id="nodes-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Recent Distributed Inference &amp; On-Chain Settlement Feed</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Prompt</th>
+              <th>Stage 1 Node</th>
+              <th>Tokens / Speed</th>
+              <th>Residual-Delta PoI</th>
+              <th>On-Chain Outcome</th>
+            </tr>
+          </thead>
+          <tbody id="events-body"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const kpiGrid = document.getElementById("kpi-grid");
+    const nodesBody = document.getElementById("nodes-body");
+    const eventsBody = document.getElementById("events-body");
+
+    function kpi(val, label) {
+      const d = document.createElement("div");
+      d.className = "card";
+      const v = document.createElement("div");
+      v.className = "kpi-val";
+      v.textContent = val;
+      const l = document.createElement("div");
+      l.className = "kpi-label";
+      l.textContent = label;
+      d.append(v, l);
+      return d;
+    }
+
+    function td(text, cls = "") {
+      const c = document.createElement("td");
+      if (cls) c.className = cls;
+      c.textContent = text;
+      return c;
+    }
+
+    async function poll() {
+      try {
+        const res = await fetch("/api/network");
+        const d = await res.json();
+        const m = d.metrics;
+        const passRate = m.total_audits ? Math.round((m.audits_passed / m.total_audits) * 100) + "%" : "100%";
+
+        kpiGrid.replaceChildren(
+          kpi(`${d.nodesOnline} / ${d.nodesTotal}`, "Online Shard Nodes"),
+          kpi(`${d.avgLatencyMs} ms`, "Avg Node Ping"),
+          kpi(`${m.avg_tps || 0} tok/s`, "Avg Swarm Speed"),
+          kpi(`${m.total_tokens}`, "Total Tokens Served"),
+          kpi(passRate, `PoI Integrity (${m.slashes_executed} slashes)`),
+          kpi(`${Number(d.user.escrowDepositShard).toFixed(1)} SHARD`, "TicketBroker Escrow")
+        );
+
+        nodesBody.replaceChildren();
+        for (const n of d.nodes) {
+          const tr = document.createElement("tr");
+          const statusCell = document.createElement("td");
+          const pill = document.createElement("span");
+          const healthy = n.online && n.activeOnChain;
+          pill.className = `pill ${healthy ? "ok" : "danger"}`;
+          pill.textContent = !n.activeOnChain ? "SLASHED" : n.online ? "ONLINE" : "OFFLINE";
+          statusCell.appendChild(pill);
+
+          tr.append(
+            td(n.nodeId, "mono"),
+            td(`Stage ${n.stage}`),
+            statusCell,
+            td(n.latencyMs != null ? `${n.latencyMs} ms` : "—", "mono"),
+            td(`${n.shardMb} MB`, "mono"),
+            td(`${Number(n.stakeShard).toFixed(1)}`, "mono"),
+            td(`${Number(n.earnedShard).toFixed(1)}`, "mono"),
+            td(`${n.ipfsCid.slice(0, 22)}…`, "mono")
+          );
+          nodesBody.appendChild(tr);
+        }
+
+        eventsBody.replaceChildren();
+        if (!m.recent_events.length) {
+          const tr = document.createElement("tr");
+          const cell = td("No prompts executed yet — send a prompt on the Chat & API page to see live on-chain telemetry.");
+          cell.colSpan = 5;
+          cell.style.color = "var(--muted)";
+          tr.appendChild(cell);
+          eventsBody.appendChild(tr);
+        } else {
+          for (const ev of m.recent_events) {
+            const tr = document.createElement("tr");
+            const outcome = ev.slashed
+              ? "SLASHED on StakingCourt (-200 SHARD)"
+              : `${ev.payoutTxs} TicketBroker payouts`;
+            tr.append(
+              td(ev.promptPreview + "…"),
+              td(ev.stage1Node, "mono"),
+              td(`${ev.tokens} tok @ ${ev.tps} tok/s`, "mono"),
+              td(`${ev.poiPassed ? "PASS" : "FRAUD"} (rel_l2=${ev.relL2})`, "mono"),
+              td(outcome)
+            );
+            eventsBody.appendChild(tr);
+          }
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    poll();
+    setInterval(poll, 3000);
+  </script>
+</body>
+</html>
