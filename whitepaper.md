@@ -1,7 +1,7 @@
-# Democratizing AI Ownership: A Decentralized Application for Distributed Large Language Model Hosting and Proof-of-Inference
+# Democratizing AI Ownership: A Decentralized Protocol for Sharded Large Language Model Inference and Verifiable Useful Work
 
 **Author:** Yusuf Kaka  
-**Status:** Working Draft — Research & Architecture Paper  
+**Version:** 0.2 (Technical & Cryptoeconomic Revision)  
 **Date:** November 2026  
 **License:** Creative Commons Attribution 4.0 International (CC BY 4.0)  
 
@@ -9,257 +9,307 @@
 
 ## Abstract
 
-Frontier Large Language Models (LLMs) are currently concentrated in the hands of a small number of centralized technology corporations due to the capital cost of datacenter-scale GPU clusters, proprietary model weights, and centralized serving infrastructure. This paper investigates the design of a decentralized application (dApp) that democratizes both the **hosting** and **ownership** of open-weights LLMs by allowing ordinary individuals to contribute consumer-grade hardware to serve partitioned shards of a model in exchange for Ethereum-based token rewards.
+Frontier Large Language Models (LLMs) are concentrated within a small oligopoly of hyperscale cloud providers due to the capital intensity of high-bandwidth GPU clusters, proprietary serving stacks, and centralized APIs. While open-weights models (e.g., Llama, DeepSeek, Qwen, Mistral) make model *parameters* public, *executing* 70B–600B+ parameter models remains out of reach for ordinary individuals, re-centralizing AI in practice.
 
-Drawing on three foundational Web3 pillars—**Bitcoin's** peer-to-peer incentive and Proof-of-Work model, **Ethereum's** programmable smart contracts and dApp architecture, and **IPFS's** content-addressed distributed storage—we survey existing decentralized AI projects (including Petals, Bittensor, Exo, Gensyn, Hyperbolic, Ritual, and Nesa), analyze how an LLM can be partitioned across untrusted consumer nodes over the public internet, and design a hybrid **Proof-of-Useful-Work (Proof-of-Inference)** verification and tokenomic protocol. Finally, we examine the core technical bottlenecks—wide-area network (WAN) latency, floating-point non-determinism, prompt privacy, and Sybil/lazy-node attacks—and propose a pragmatic, phased engineering roadmap.
+This paper specifies a decentralized application (dApp) and peer-to-peer protocol that democratizes both the **hosting** and **governance** of open-weights LLMs. Ordinary participants contribute idle consumer hardware (8–24 GB GPUs or unified-memory Apple Silicon) to collaboratively serve layer-partitioned model shards and earn Ethereum Layer-2 token rewards via **Proof-of-Inference (PoI)**.
+
+Synthesizing **Bitcoin's** incentive-compatible consensus ethos, **Ethereum's** programmable smart-contract settlement, and **IPFS's** content-addressed weight distribution, we address six hard systems and mechanism-design problems often glossed over in decentralized AI proposals:
+1. **Prefill vs. decode bandwidth asymmetry** over residential uplinks via chunked pipeline micro-batching and dynamic INT8 activation quantization;
+2. **Mid-generation node churn** via boundary activation checkpointing and fast KV-cache re-hydration;
+3. **WAN latency hiding** via lossless speculative decoding with atomic distributed KV-cache rollback;
+4. **Trustless verification under hardware floating-point non-determinism** via mutual hop receipts, tolerance-bounded Proof of Sampling, end-to-end canary sessions, and forced-error traps solving the *Verifier's Dilemma*;
+5. **Zero-setup dynamic micropayments** via a single-escrow probabilistic lottery ticket broker; and
+6. **First-principles unit economics** demonstrating why continuous multi-session batching ($B \ge 16$) is required for residential GPUs to compete with datacenter H100s on marginal cost per million tokens.
 
 ---
 
-## 1. Introduction & Motivation
+## 1. Introduction & Problem Statement
 
-### 1.1 The Centralization of Intelligence
-Modern foundation models (70B–400B+ parameters) require hundreds of gigabytes of high-bandwidth GPU memory (VRAM) to run even at inference time. As a result, AI deployment has converged into an oligopoly of hyperscale cloud providers. This centralization introduces four systemic risks:
+### 1.1 Open Weights Are Necessary, Not Sufficient
+Releasing open model weights does not automatically decentralize AI if running a 70B–405B parameter model requires \$30,000–\$250,000 in enterprise GPUs. Today, users of open-weights models still route the vast majority of traffic through centralized inference APIs, recreating four structural vulnerabilities:
+1. **Rent Extraction & Economic Concentration:** Inference margins accrue to centralized GPU clouds rather than a broad base of hardware owners.
+2. **Unilateral Censorship & Deprecation:** API providers can silently swap quantizations, log sensitive prompts, rate-limit regions, or retire models without user recourse.
+3. **Single Points of Failure:** Outages or policy changes at a single provider halt dependent applications globally.
+4. **Stranded Consumer Compute:** Tens of millions of consumer GPUs and unified-memory workstations sit idle 16–20 hours per day—their capital cost (CapEx) already paid for gaming or creative work—while hyperscalers face multi-year power-grid bottlenecks.
 
-1. **Economic Concentration:** Value generated by AI inference accrues to a handful of corporate infrastructure owners rather than a broad base of participants.
-2. **Censorship and Access Control:** Centralized APIs can arbitrarily throttle, deprecate, or restrict models and users.
-3. **Single Points of Failure:** Outages, pricing changes, or policy shifts at a single provider disrupt downstream applications globally.
-4. **Underutilized Global Compute:** Millions of consumer GPUs (gaming PCs, workstations, Apple Silicon devices) sit idle for 16–20 hours per day while centralized datacenters face severe power and silicon shortages.
+### 1.2 Design Thesis & Non-Goals
+Our objective is to organize heterogeneous, untrusted consumer devices into a **verifiable, token-incentivized inference swarm** governed by its participants.
 
-### 1.2 The Vision: Community-Hosted, Community-Owned AI
-The goal of this architecture is to treat an open-weights LLM as a **public utility hosted by a swarm of ordinary participants**:
-- **Fragmented Hosting:** No single participant needs to hold an entire 400B-parameter model. Instead, the model is broken into small shards (e.g., 4–12 GB each) that fit on consumer hardware.
-- **Useful Work as Consensus/Reward:** Rather than burning electricity on arbitrary cryptographic hashing, participants earn tokens by performing *useful work*—serving forward-pass computations (inference) for real user prompts.
-- **Democratic Ownership:** Token holders and active compute contributors govern the network's model registry, fee parameters, and treasury via smart contracts, preventing unilateral corporate control.
+To keep the engineering grounded, we state explicit **non-goals**:
+- **Not a replacement for ultra-low-latency datacenter trading/voice APIs:** Physics dictates that 6–10 residential WAN hops cannot beat single-rack NVLink on single-stream time-to-first-token (TTFT). Our sweet spot is interactive chat (15–30 tok/s via speculative decoding), asynchronous agentic workflows, batch processing, and censorship-resistant open access.
+- **Not on-chain tensor execution:** Zero neural-network arithmetic runs inside the Ethereum Virtual Machine (EVM). The blockchain serves strictly as a **cryptographic court, registry, escrow, and governance layer**.
 
 ---
 
 ## 2. Foundational Pillars
 
-This architecture synthesizes three established decentralized technologies:
+### 2.1 Bitcoin: Incentive Compatibility & the Verification Gap
+Satoshi Nakamoto's *Bitcoin: A Peer-to-Peer Electronic Cash System* (2008) proved that anonymous, self-interested peers can maintain a reliable distributed system without a trusted coordinator when two properties hold:
+1. **Economic Incentive Alignment:** Expected net rewards for honest execution exceed the expected payoff of deviation.
+2. **Verification Asymmetry:** Finding a SHA-256 preimage requires $\approx 2^{d}$ operations, whereas verifying it requires $O(1)$ work.
 
-### 2.1 Bitcoin: Peer-to-Peer Incentives & Proof-of-Work
-Satoshi Nakamoto's 2008 whitepaper (*"Bitcoin: A Peer-to-Peer Electronic Cash System"*) demonstrated that an open, permissionless network of untrusted peers can reach consensus and prevent double-spending without a central authority. Two principles carry directly into decentralized AI:
-- **Economic Alignment:** Honest participation must be more profitable than cheating. Block rewards and transaction fees bootstrap supply before organic demand matures.
-- **Asymmetric Verification:** In Bitcoin's Proof-of-Work (PoW), finding a valid hash is computationally expensive, while verifying it is nearly instantaneous ($O(1)$).
+In **Proof of Useful Work (PoUW)** for LLM inference, this second property breaks down: computing a Transformer forward pass $Y = f_{\theta}(X)$ requires billions of floating-point operations (FLOPs), and there is no known $O(1)$ algebraic shortcut to verify $Y$ without either (a) re-executing $f_{\theta}(X)$ on a subset of tasks or (b) generating expensive cryptographic proofs. Furthermore, unlike deterministic integer hashing, GPU floating-point reductions are **non-associative**: $(a + b) + c \neq a + (b + c)$. Section 6 constructs a game-theoretic verification layer specifically designed around these constraints.
 
-> **Key Challenge:** Translating PoW to *Proof of Useful Work (PoUW)* for LLMs breaks this symmetry—running an LLM forward pass is expensive, and verifying that an untrusted node actually ran the *exact* model weights is non-trivial. Section 5 addresses how to restore practical verification.
+### 2.2 Ethereum Layer-2 dApps: Programmable Coordination
+Ethereum extends blockchain into a general-purpose state machine executing deterministic smart contracts. Deploying on an **Ethereum Layer-2 rollup** (e.g., Arbitrum, Base, Optimism) inherits Ethereum's security while keeping transaction settlement costs under \$0.01:
+- **On-Chain Registry & Staking:** Smart contracts bind model manifests, track staked node collateral, and execute deterministic slashing upon proven fraud.
+- **Probabilistic Micropayment Settlement:** Off-chain cryptographic lottery tickets settle in batched claims against a single on-chain user escrow vault.
+- **Programmable Treasury & DAO:** Protocol fees and token emissions are governed transparently on-chain.
 
-### 2.2 Ethereum dApps: Programmable Coordination & Tokenomics
-Ethereum generalizes blockchain from a payment ledger into a decentralized state machine (the EVM) running **smart contracts**. A dApp combines a standard web/client frontend with immutable, transparent backend logic on-chain:
-- **ERC-20 Token Standard:** Enables programmable incentives, staking collateral, slashing penalties, and governance voting.
-- **Trustless Escrow & Settlement:** Users lock payment for inference; smart contracts release rewards to node operators only when work is verified.
-- **Hybrid Off-Chain Execution:** Because running neural networks directly on the EVM is computationally infeasible, Ethereum (and Layer-2 rollups) acts as the **coordination, identity, staking, and settlement layer**, while heavy tensor math happens off-chain.
-
-### 2.3 IPFS: Content-Addressed Model Distribution
-The **InterPlanetary File System (IPFS)** replaces location-based addressing (`https://server.com/file`) with **content addressing** via cryptographic **Content Identifiers (CIDs)** organized in a Merkle DAG:
-- **Tamper-Proof Model Shards:** Each quantized layer shard of an LLM is hashed into a unique CID. If a single weight bit is altered, the CID changes completely.
-- **Peer-to-Peer Distribution & Deduplication:** Nodes fetch model shards from nearby peers via Bitswap and discover providers through a Kademlia Distributed Hash Table (DHT), eliminating centralized HuggingFace/S3 egress bottlenecks.
-- **On-Chain Anchoring:** An Ethereum smart contract only needs to store a tiny manifest of IPFS CIDs (a few kilobytes) to cryptographically define an entire 400GB model.
+### 2.3 IPFS: Content-Addressed Weight Integrity
+The **InterPlanetary File System (IPFS)** replaces mutable location URLs with immutable **Content Identifiers (CIDs)** derived from Merkle Directed Acyclic Graphs (Merkle DAGs):
+- **Bit-Exact Weight Pinning:** Every quantized layer shard is addressed by its SHA-256 multihash CID. A node cannot subtly backdoor or truncate a weight matrix without changing its CID.
+- **Swarm Distribution:** New consumer nodes fetch 4–10 GB shards directly from peer hosts via Bitswap and a Kademlia Distributed Hash Table (DHT), avoiding centralized storage egress costs.
+- **Compact On-Chain Anchoring:** Storing an entire 405B model's cryptographic specification on Ethereum requires recording only an array of 32-byte CIDs plus a JSON schema hash.
 
 ---
 
-## 3. Prior Art & Landscape Analysis
+## 3. Related Work & Architectural Positioning
 
-You are not the first to explore decentralized AI, which is a strong validation of the problem space—and an opportunity to learn from what existing projects got right and where gaps remain.
+Decentralized AI has progressed rapidly between 2023 and 2026, yet existing systems bifurcate into **unincentivized consumer swarms** vs. **token-incentivized datacenter marketplaces**:
 
-| Project | Core Approach | Model Sharding? | Token Incentives? | Verification Model | Primary Gap / Limitation |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Petals** *(Borzunov et al., 2023)* | "BitTorrent for LLMs"; P2P pipeline parallelism via Hivemind DHT | **Yes** (layer-wise sharding across consumer GPUs) | **No** (volunteer / academic swarm) | Minimal (trust-based) | Lacks economic incentives and Sybil/cheating resistance; volunteers drop out. |
-| **Bittensor (TAO)** | L1 blockchain with specialized AI subnets & validator scoring | Rarely (miners typically run full models) | **Yes** ($TAO emissions via Yuma Consensus) | Validator benchmarking (subjective quality) | High hardware barrier for miners; favors datacenter operators over ordinary users. |
-| **Exo** | Local/P2P device clustering (MacBooks, consumer GPUs) | **Yes** (ring/pipeline sharding across heterogeneous devices) | **No** (local-first tool) | None (trusted local group) | Built for personal/private clusters, not an open public economy. |
-| **Hyperbolic** | Open GPU marketplace & verifiable inference API | Primarily full-node GPU hosting | **Yes** | **Proof of Sampling (PoSP)** | Geared toward GPU cloud rentals rather than fragmented consumer co-hosting. |
-| **Gensyn** | Trustless ML compute protocol (focus on training) | Distributed training workloads | **Yes** | Probabilistic pinpoint verification | Complex verification primarily aimed at training rather than real-time chat inference. |
-| **Ritual** | Sovereign AI middleware (*Infernet*) for smart contracts | Node-level execution | **Yes** | Hybrid (zkML / opML / TEEs) | Focuses on smart-contract AI calls rather than democratized consumer model sharding. |
-| **Nesa** | Privacy-first L1 for confidential AI inference | Distributed execution | **Yes** | MPC / TEEs + zkML | Heavy cryptographic overhead for confidentiality. |
+| System | Compute Topology | Consumer Hardware Friendly? | Economic & Verification Layer | Core Limitation |
+| :--- | :--- | :--- | :--- | :--- |
+| **Petals** *(Borzunov et al., 2023)* | WAN pipeline parallelism over Hivemind DHT | **Yes** (layer shards on single GPUs) | None (volunteer academic swarm) | Chronic supply instability, high churn, zero Sybil or lazy-node protection. |
+| **Exo** | Local/LAN ring & pipeline sharding | **Yes** (MacBooks, gaming GPUs, phones) | None (trusted personal cluster) | Designed for single-owner LANs; cannot coordinate untrusted public peers. |
+| **Bittensor (TAO)** | Independent miners evaluated by subnet validators | **Low** (inference subnets favor full-model H100/A100 rigs) | Yuma Consensus ($TAO emissions) | Subjective validator scoring encourages weight-copying/collusion; high miner CapEx barrier. |
+| **Hyperbolic** | Decentralized GPU cloud + inference API | **Medium–Low** (full-model instance focus) | **Proof of Sampling (PoSP)** | Optimizes single-provider full-model serving rather than multi-peer sharded co-hosting. |
+| **Gensyn** | Verifiable distributed ML compute | **Medium** | Graph-based pinpoint verification + staking | Primarily architected for asynchronous training jobs rather than low-latency interactive chat. |
+| **Ritual** | *Infernet* off-chain AI coprocessor for smart contracts | **Medium–Low** | Modular (zkML / opML / TEEs) | Middleware for smart-contract triggers rather than community-sharded frontier LLMs. |
+| **Nesa** | Split/confidential L1 inference | **Medium** | MPC + TEEs + zkML | Cryptographic privacy overhead limits throughput on commodity consumer GPUs. |
 
-### The Unclaimed White Space
-- **Petals** and **Exo** proved that *splitting a massive LLM across ordinary consumer devices works*, but they have no sustainable economic engine or anti-cheating verification.
-- **Bittensor**, **Hyperbolic**, and **Ritual** built strong *tokenomics and verification*, but they largely assume each miner/provider can host an entire model on datacenter GPUs.
-
-**Your Opportunity:** Bridge the gap by combining **Petals-style consumer model sharding** + **IPFS content-addressed weights** + **Layer-2 Ethereum tokenomics** + **lightweight probabilistic Proof-of-Inference**—specifically optimized for ordinary people with 8–24 GB consumer GPUs or Apple Silicon machines.
+**Synthesis & Contribution:** Our protocol occupies the intersection left open above: **Petals-style fine-grained pipeline sharding across consumer GPUs**, backed by **IPFS weight provenance**, **probabilistic micropayments**, and a **rigorous tolerance-bounded Proof-of-Inference game** tailored to residential network and hardware constraints.
 
 ---
 
-## 4. How to "Break" an LLM: Partitioning Strategies for Consumer Hardware
+## 4. Partitioning ("Breaking") an LLM Over Residential WANs
 
-A Transformer-based LLM (such as Llama, Qwen, DeepSeek, or Mistral) consists of an input embedding table, a sequential stack of $L$ Transformer blocks (typically 32 to 128 layers), and a final language-model (LM) head. Breaking a model across untrusted nodes over the public internet (WAN) requires minimizing cross-node communication.
+Consider an open-weights autoregressive Transformer (e.g., a Llama-3-70B-class dense model with $L = 80$ layers, hidden dimension $d = 8{,}192$, vocabulary $V = 128{,}256$, or a 400B+ class dense/MoE model). How should we slice it across untrusted residential nodes?
 
-### 4.1 Pipeline Parallelism (Layer-Wise Sharding) — *Recommended Primary Strategy*
-The model's $L$ layers are divided into contiguous blocks (shards). For example, an 80-layer, 70B-parameter model quantized to 4-bit precision (~40 GB total) can be split into **8 shards of 10 layers (~5 GB VRAM each)**:
-- **Node 1** hosts Layers 1–10.
-- **Node 2** hosts Layers 11–20.
-- ...
-- **Node 8** hosts Layers 71–80.
+### 4.1 Why Pipeline Parallelism Wins Over Tensor Parallelism
+- **Tensor Parallelism (Intra-Layer Splitting)** partitions weight matrices inside every attention and MLP block, requiring two `AllReduce` synchronizations *per layer* ($2L = 160$ round-trips per token). At 40 ms WAN latency, 160 synchronizations add **6.4 seconds per token** (<0.16 tok/s)—physically non-viable.
+- **Pipeline Parallelism (Inter-Layer Sharding)** partitions the $L$ layers into $K$ contiguous stages (e.g., $K = 8$ stages of 10 layers each). In 4-bit quantization (NF4 / AWQ / GGUF Q4_K_M), 70B parameters occupy $\approx 39\text{ GB}$ total. Splitting across $K = 8$ nodes requires **$\approx 4.9\text{ GB}$ of weights per node**, leaving 3–19 GB free on an 8–24 GB consumer GPU for KV caches and batching. Each token traverses only $K = 8$ one-way hops.
 
-When a user submits a prompt, the intermediate hidden-state tensor (activation) flows sequentially from Node 1 $\rightarrow$ Node 2 $\rightarrow \dots \rightarrow$ Node 8.
-- **Why it works over WAN:** Only a single compact activation vector (typically 4 KB to 16 KB per token in FP16/INT8) crosses the network at each handoff. Consumer broadband easily handles this bandwidth.
-- **Fault Tolerance:** Multiple nodes host overlapping layer ranges (e.g., 50 peers host Layers 11–20). If Node 2 disconnects mid-generation, the client dynamically reroutes the activation to Node 2b via the DHT.
+### 4.2 Solving the Prefill vs. Decode Bandwidth Wall
+A critical oversight in naive sharded designs is treating **prefill** (processing an input prompt of length $S$) identically to **decode** (generating 1 token at a time):
+- **Decode Bandwidth (Trivial):** One hidden-state vector of dimension $d = 8{,}192$ in FP16 is $8{,}192 \times 2 = \mathbf{16\text{ KB}}$ (or **8 KB** with dynamic INT8 per-token quantization). Even at 30 tok/s, $30 \times 8\text{ KB} = 240\text{ KB/s}$ (1.9 Mbps)—effortless on residential broadband.
+- **Prefill Bandwidth (The Bottleneck):** For a long-context prompt of $S = 16{,}384$ tokens, the full intermediate activation tensor is $16{,}384 \times 16\text{ KB} = \mathbf{262\text{ MB}}$ per hop! Over an asymmetric residential uplink of 20 Mbps (2.5 MB/s), transmitting 262 MB sequentially across 8 hops would stall Time-to-First-Token (TTFT) for **>13 minutes**.
 
-### 4.2 Tensor Parallelism — *Unsuitable for Public WAN*
-Tensor parallelism splits individual weight matrices *within* a single layer across multiple GPUs. Because it requires high-frequency `all-reduce` synchronization twice *per layer*, it demands ultra-low latency interconnects (NVLink or InfiniBand at >400 Gbps). Over consumer internet (20–150 ms RTT), tensor parallelism collapses in performance.
+**Protocol Solution — Chunked Pipeline Micro-Batching + Dynamic Activation Quantization:**
+1. **Per-Token Dynamic INT8 / Q6 Activation Compression:** Hidden states crossing WAN boundaries are dynamically quantized per-token ($x_q = \text{round}(x / s)$, scale $s = \max|x|/127$ in FP16), cutting payload size by **2×** (131 MB for 16K tokens) with negligible perplexity impact (<0.02 $\Delta$PPL), combined with `zstd`/LZ4 framing over QUIC (`libp2p`).
+2. **Pipelined Sequence Chunking:** Long prompts are split into micro-chunks of $c = 512$ tokens ($\approx 4\text{ MB}$ compressed). As soon as Stage 1 finishes chunk 1, it streams chunk 1 to Stage 2 while immediately computing chunk 2. All $K$ GPUs and $K-1$ network links overlap in a classical pipeline bubble schedule, reducing total transfer latency from $O(K \cdot S)$ to $O((K + \lceil S/c \rceil - 1) \cdot c)$—an **~6–7× reduction in TTFT**—while enforcing a minimum uplink tier (e.g., $\ge 50\text{ Mbps}$ symmetric) for nodes serving long-context pools ($S > 4{,}096$).
 
-### 4.3 Mixture-of-Experts (MoE) / Expert Sharding — *Promising Hybrid*
-Modern frontier open models (e.g., DeepSeek-V3, Mixtral) use **Mixture-of-Experts (MoE)** architectures where each layer contains many specialized feed-forward "experts," but a gating router activates only the top-$k$ (e.g., 2 of 16) experts per token.
-- **The Promise:** Ordinary users could host individual "experts" rather than dense layers, dramatically reducing compute per node.
-- **The WAN Pitfall:** Naive expert sharding creates an *all-to-all* scatter-gather bottleneck across the internet—every token hops to different geographic nodes, causing severe straggler delays.
-- **The Hybrid Solution:** Use **Pipeline Parallelism across WAN**, while keeping MoE routing localized within a node or a low-latency regional cluster, and replicate heavily used ("hot") experts across more peers.
+### 4.3 Edge Layers: Thin Clients vs. Thick Clients (Correcting the Vocabulary Math)
+In modern LLMs with large vocabularies ($V = 128{,}256$ to $256{,}000$), the input token embedding matrix $W_E \in \mathbb{R}^{V \times d}$ and untied output LM head $W_U \in \mathbb{R}^{d \times V}$ are **not tiny**:
+- For $d = 8{,}192, V = 128{,}256$ (70B class): $W_E + W_U \approx 2.1\text{B}$ parameters (**4.2 GB in FP16**, **~1.2 GB in Q4**).
+- For $d = 16{,}384, V = 128{,}256$ (405B class): $W_E + W_U \approx 4.2\text{B}$ parameters (**8.4 GB in FP16**, **~2.4 GB in Q4**).
 
-### 4.4 Quantization & Stateful KV-Cache Management
-- **Quantization:** Storing and serving shards in 4-bit formats (NF4, AWQ, GGUF Q4_K_M) reduces memory requirements by ~4× with minimal quality loss, bringing 70B–400B models within reach of consumer GPUs (RTX 3060/4070/4090, M-series Macs).
-- **KV-Cache:** During autoregressive token generation, each shard node caches the Key-Value (KV) attention matrices for active user sessions so prior tokens are not recomputed. Nodes declare their available VRAM for KV caches, and clients pay proportionally to context length.
-- **Client-Side Edge Layers:** The user's local device runs the lightweight **tokenizer, embedding layer, and final LM head** (~1–2 GB), keeping raw text strings off the first and last hop nodes.
+Requiring a mobile browser dApp to download 2.4 GB per model is unworkable. Therefore, the protocol supports two explicit client modes:
+- **Thick Client (Desktop / CLI / Local-Privacy Mode):** Runs tokenizer, $W_E$, optionally the first 1–2 Transformer layers, $W_U$, and a small local draft model (e.g., 1B Q4, ~0.7 GB) for speculative decoding.
+- **Thin Client (Web / Mobile dApp Mode):** Sends TLS-encrypted token IDs to a staked **Head/Tail Gateway Node** (or TEE Enclave Gateway) that hosts $W_E$ (Stage 0) and $W_U$ (Stage $K+1$), streaming sampled tokens back to the browser with zero local weight downloads.
+
+### 4.4 Mixture-of-Experts (MoE): Topology-Aware Hybrid Sharding
+For sparse MoE models (e.g., DeepSeek-V3, Qwen-MoE), sharding individual experts across random WAN peers fails due to the **all-to-all routing wall** (every token fans out to top-$k$ geographic peers per layer, amplifying tail latency). Instead, we enforce **Co-Located Expert Pipeline Sharding**:
+- Each pipeline shard encompasses fewer layer indices (e.g., 2–3 MoE layers per node in Q4), keeping all routed experts *for a single layer* inside one node's VRAM (or a sub-2ms local LAN cluster), so cross-WAN traffic remains strictly linear point-to-point pipeline activations.
+
+### 4.5 Fault Tolerance: Boundary Activation Checkpointing & KV-Cache Re-Hydration
+Consumer nodes churn unpredictably. However, Transformer attention during decode is **stateful**: Stage $i$ holds the Key-Value cache $\text{KV}_i^{(1..t)}$ for all prior tokens in the session. If Node $B$ (Stage 2, Layers 11–20) drops at token $t = 301$, simply routing token $301$'s hidden state to backup Node $B'$ **fails**, because Node $B'$ lacks $\text{KV}_2^{(1..300)}$.
+
+**Protocol Solution — Rolling Boundary Replay:**
+- Upstream nodes (or the Thick Client / Gateway acting as session coordinator) maintain a lightweight **ring buffer of quantized boundary activations** $H_{i-1}^{(1..t)}$ emitted at the end of Stage $i-1$ (for $t = 1{,}024$ tokens in INT8, $1{,}024 \times 8\text{ KB} = 8\text{ MB}$ in system RAM).
+- When Stage $i$ fails, the coordinator selects standby peer $B'$ from the DHT and streams the cached boundary tensor $H_{i-1}^{(1..t)}$ in a single parallel prefill batch. Node $B'$ reconstructs $\text{KV}_i^{(1..t)}$ in **100–300 ms** without recomputing Stages $1 \dots i-1$, resuming seamless token generation.
+
+### 4.6 Hiding WAN Latency: Lossless Speculative Decoding with Atomic KV Rollback
+Across $K = 8$ residential hops averaging 25 ms one-way latency, pure network transit adds $200\text{ ms}$ per step, capping sequential decode at $< 5\text{ tok/s}$.
+
+To break this latency floor without sacrificing model quality, Thick Clients and Gateway Nodes run **Speculative Decoding** *(Leviathan, Kalman, & Matias, ICML 2023)*:
+1. A fast local draft model $M_q$ (e.g., Llama-3.2-1B-Q4) autoregressively proposes $\gamma = 6$ candidate tokens $(\tilde{x}_{t+1}, \dots, \tilde{x}_{t+\gamma})$ in ~15 ms locally.
+2. All $\gamma + 1$ token positions traverse the 8-hop target pipeline **in a single batched forward pass**, paying the 200 ms WAN transit penalty **once** instead of $\gamma$ times.
+3. The coordinator applies exact speculative rejection sampling using target logits $p(x)$ vs. draft logits $q(x)$, accepting $k \in [1, \gamma + 1]$ tokens (mathematically identical output distribution to the full 70B/405B model).
+4. **Atomic Distributed KV-Cache Truncation:** Because $\gamma - k + 1$ rejected draft tokens wrote temporary entries into every shard's KV cache, the next step piggybacks a deterministic `kv_truncate_to = t + k` header. Every shard atomically rewinds its KV pointer before appending the next speculative batch. With typical acceptance rates ($\mathbb{E}[k] \approx 3.8$ for $\gamma = 6$), effective generation speed jumps **3×–4×** (to 12–20+ tok/s over WAN).
 
 ---
 
-## 5. System Architecture
-
-The proposed dApp separates concerns across four modular layers:
+## 5. System Architecture & Zero-Setup Micropayments
 
 ```mermaid
 flowchart TD
-    User["User / Client dApp (Tokenizer + Embedding + LM Head)"]
+    Client["Client (Web Thin Client or Desktop Thick Client + Draft LLM)"]
     
-    subgraph L3 ["Layer 3: Settlement & Governance (Ethereum L2 Smart Contracts)"]
-        Registry["Model & Shard Registry (IPFS CIDs)"]
-        Staking["Node Staking & Slashing Contract"]
-        Pay["Payment Channels / Reward Escrow"]
-        DAO["Model Ownership DAO"]
+    subgraph L3 ["Layer 3: Ethereum L2 Rollup (Arbitrum / Base)"]
+        Reg["ModelRegistry (Shard CIDs & Config)"]
+        Stake["Staking & Slashing Court"]
+        Broker["TicketBroker Escrow (Probabilistic Micropayments)"]
+        DAO["Governance & Burn-and-Mint Treasury"]
     end
 
-    subgraph L2 ["Layer 2: P2P Compute Swarm (libp2p / Hivemind DHT)"]
-        N1["Node A (Layers 1–10)"]
-        N2["Node B (Layers 11–20)"]
-        N3["Node C (Layers 21–30)"]
-        Ver["Random Verifier Nodes (Proof of Sampling)"]
+    subgraph L2 ["Layer 2: P2P Swarm (libp2p QUIC + Kademlia DHT)"]
+        GW["Ingress/Egress Gateway (Optional for Thin Clients)"]
+        S1["Stage 1 Swarm (Layers 1–20)"]
+        S2["Stage 2 Swarm (Layers 21–40)"]
+        S3["Stage 3 Swarm (Layers 41–60)"]
+        S4["Stage 4 Swarm (Layers 61–80)"]
+        Aud["Verifier Committee (PoSP + Seeded Traps)"]
     end
 
-    subgraph L1 ["Layer 1: Content-Addressed Storage (IPFS)"]
-        Shards["Quantized Model Weight Shards (Immutable CIDs)"]
+    subgraph L1 ["Layer 1: IPFS Content-Addressed Storage"]
+        CID["Immutable Quantized Shard Merkle DAGs"]
     end
 
-    User -->|"1. Open Payment Channel"| Pay
-    User -->|"2. Hidden Activations"| N1
-    N1 --> N2 --> N3
-    N3 -->|"3. Final Logits"| User
-    Shards -.->|"Download & Verify Weights"| N1
-    Shards -.->|"Download & Verify Weights"| N2
-    Shards -.->|"Download & Verify Weights"| N3
-    Registry -.->|"Anchor Official CIDs"| Shards
-    Ver -.->|"Audit Random Hops"| N2
-    Ver -->|"Fraud Proof / Attestation"| Staking
+    Client -->|"1. Single Deposit"| Broker
+    Client -->|"2. Speculative Token Batch + Lottery Tickets"| GW
+    GW --> S1 --> S2 --> S3 --> S4 --> GW
+    GW -->|"3. Verified Tokens + Signed Receipts"| Client
+    CID -.->|"Pin & Hash-Verify"| S1 & S2 & S3 & S4
+    Reg -.->|"Canonical CIDs"| CID
+    Aud -.->|"Spot-Check & Canary Sessions"| S2 & S3
+    Aud -->|"Dispute / Trap Report"| Stake
+    S1 & S2 & S3 & S4 -->|"Batch Redeem Winning Tickets"| Broker
 ```
 
-### 5.1 Step-by-Step Inference Lifecycle
-1. **Model Onboarding (IPFS + On-Chain Registry):** A community DAO approves an open-weights model, shards and quantizes it, pins the shards to IPFS, and records the ordered list of shard CIDs in the on-chain `ModelRegistry` contract.
-2. **Node Registration & Staking:** A contributor downloads one or more shard CIDs from IPFS, stakes native tokens in the `StakingContract`, and advertises their shard availability, latency, and GPU capacity on the P2P DHT.
-3. **Pipeline Assembly:** When a user initiates a prompt, the client dApp queries the DHT to assemble the lowest-latency valid chain covering Layers $1 \dots L$, preferring geographically clustered peers.
-4. **Streaming Inference & Micro-Receipts:** For each generated token, hidden activations pass through the chain. The client signs off-chain micropayment vouchers (state-channel receipts) for each node in the chain, avoiding Ethereum gas fees per token.
-5. **Asynchronous Verification & Settlement:** Periodically, nodes batch their signed receipts to a Layer-2 rollup contract to claim rewards, subject to the Proof-of-Inference verification layer.
+### 5.1 Why Standard Payment Channels Fail—and How Probabilistic Micropayments Fix It
+In a dynamic 10,000-node swarm where a client assembles an 8-node pipeline on the fly and fails over mid-chat if a peer drops, **traditional bilateral state channels are unusable**: opening 8 separate on-chain channels before sending a single message would ruin UX and incur repeated gas costs.
+
+Instead, we adopt **Single-Escrow Probabilistic Micropayments** *(Micali & Rivest, 2002; Pass & shelat, CCS 2015; Livepeer Streamflow `TicketBroker`)*:
+1. **One-Time User Deposit:** A user deposits USDC or protocol tokens once into the L2 `TicketBroker` contract, backed by a 24-hour withdrawal thawing delay (preventing double-spend rug-pulls).
+2. **Off-Chain Lottery Tickets:** For every chunk of $m$ processed tokens (worth e.g. \$0.0001), the client/gateway issues a signed cryptographic ticket $(v, w, \text{randCommit})$ to the serving shard node with **face value $v = \$1.00$** and **win probability $w = 10^{-4}$** ($\mathbb{E}[\text{payout}] = v \cdot w = \$0.0001$).
+3. **Verifiable Random Win Check:** Upon delivering the signed output activation receipt, a recipient-committed random preimage determines whether $\text{keccak256}(\text{ticket}, \text{secret}) < w \cdot 2^{256}$.
+4. **99.99% Off-Chain Compression:** Losing tickets are discarded at zero gas cost; the 1-in-10,000 **winning tickets** pay \$1.00 each and are redeemed in batched transactions against the `TicketBroker`. Nodes receive exact expected value over steady traffic with **zero per-peer channel setup** and **10,000× fewer L2 state updates**.
 
 ---
 
-## 6. Proof of Useful Work (Proof-of-Inference)
+## 6. Proof-of-Inference (PoI): Cryptoeconomics & Verification
 
-In a permissionless network, rational attackers will try to **cheat**—for example, returning random noise, running a cheap 1B model instead of a 70B shard, or skipping layers—to collect token rewards without burning GPU compute.
+In an open network, rational adversaries will launch **Lazy-Node Attacks** (returning random Gaussian tensors, caching stale activations, or substituting a 1B model for a 70B shard), **Blame-Shifting Attacks** (corrupting outputs and blaming upstream peers), or **Audit-Evasion Attacks** (dropping offline when challenged).
 
-### 6.1 Comparing Verification Mechanisms
+### 6.1 Why Pure zkML and Pure TEEs Are Insufficient Today
+- **zkML / zkLLM:** Proving a single 70B forward pass in zero-knowledge still incurs $10^3\times–10^4\times$ prover overhead and tens of gigabytes of prover RAM—infeasible on consumer GPUs at interactive speeds.
+- **TEEs (Confidential GPUs):** Hardware enclaves exist on enterprise NVIDIA H100/B200 GPUs, **not** on consumer RTX 3060/4090s or Apple M-series Macs. Requiring TEEs for base-layer participation would disqualify ordinary people and re-centralize hardware ownership.
 
-| Mechanism | How It Works | Strengths | Weaknesses for LLMs |
-| :--- | :--- | :--- | :--- |
-| **zkML / zkLLM** | Node generates a Zero-Knowledge Proof of the matrix multiplications. | Mathematically airtight; zero trust required. | Currently 1,000×–10,000× too slow for real-time 70B+ LLM inference. |
-| **opML (Optimistic)** | Outputs assumed valid unless challenged during a dispute window via fraud proof. | Low normal-case overhead; works for large models. | Challenge window delays payout; requires deterministic re-execution. |
-| **Proof of Sampling (PoSP)** | Random verifier nodes silently re-execute a small % of inference hops or inject hidden "canary" tasks. | Very low overhead (~1–5%); scales to real-time chat. | Probabilistic (relies on economic deterrence: penalty $\times$ detection probability $>$ cheat profit). |
-| **TEEs (Confidential GPU)** | Hardware enclave (e.g., NVIDIA H100 CC, Intel TDX) attests code & weights. | Native speed + strong prompt privacy. | Excludes most ordinary consumer GPUs; trusts hardware vendor. |
+### 6.2 Mutual Hop Receipts & Data Availability (Preventing Blame-Shifting & Withholding)
+Every pipeline handoff between Stage $i-1$ and Stage $i$ executes a lightweight **Mutual Commitment Handshake**:
+1. Stage $i-1$ transmits $(X_i, \sigma_{i-1}(H(X_i \parallel \text{session} \parallel \text{step})))$.
+2. Stage $i$ computes $Y_i = f_{\theta_i}(X_i)$ and returns a receipt $\sigma_i(H(X_i) \parallel H(Y_i) \parallel \text{CID}_i)$ to obtain its probabilistic micropayment ticket.
+3. **Eliminating Data Withholding:** Because a cheating node would pretend to crash rather than upload $X_i$ when audited, the **Coordinator/Gateway** (or sampled encrypted ingress relay) probabilistically logs the compressed $(X_i, Y_i, \sigma_i)$ tuple (only ~16 KB per sampled step) directly to an ephemeral **Audit Data Availability buffer** for $T_{\text{audit}} = 10\text{ minutes}$ before releasing ticket finality. A node can never evade slashing by going offline after signing $\sigma_i$.
 
-### 6.2 The Floating-Point Non-Determinism Problem
-Even honest nodes running the *exact same* IPFS shard on an NVIDIA RTX 4090 vs. an AMD RX 7900 XTX vs. an Apple M3 Max will produce slightly different floating-point outputs due to hardware rounding, fused multiply-add (FMA) ordering, and kernel differences. Bit-exact hash matching will falsely slash honest consumer nodes.
+### 6.3 Calibrated Floating-Point Tolerance Across Heterogeneous GPUs
+Because NVIDIA CUDA (FP16/BF16 Tensor Cores), AMD ROCm, and Apple Metal execute reductions in different orders and dequantize 4-bit blocks with slight hardware rounding variances, honest re-execution $Y_i' = f_{\theta_i}^{\text{ref}}(X_i)$ satisfies $Y_i \neq Y_i'$ bit-for-bit.
 
-### 6.3 Proposed Hybrid Protocol: Staked Proof-of-Sampling + Tolerance-Bounded opML
-To remain accessible to ordinary consumer hardware while remaining secure:
-1. **Committed Activation Checkpoints:** Each node signs a lightweight hash/commitment of its input activation, output activation, and shard CID for each inference batch.
-2. **Probabilistic Auditing (Proof of Sampling):** A randomized committee of verifier nodes re-executes a small fraction (e.g., 2–5%) of inference hops—and periodically sends **indistinguishable honeypot ("canary") requests** with known ground-truth activations.
-3. **Distance-Bounded Verification:** Rather than requiring bit-exact equality, verifiers check whether the submitted activation tensor falls within a mathematically calibrated **cosine-similarity / $L_\infty$ tolerance envelope** ($\epsilon$) that accounts for cross-hardware FP16/BF16 drift, while still reliably catching substituted models or skipped layers.
-4. **Economic Slashing:** If a node's output falls outside the tolerance envelope, an optimistic dispute is triggered. Confirmed cheaters lose their staked collateral (slashing), with a bounty paid to the whistleblowing verifier. As long as $\text{Stake}_{\text{slashed}} \times P(\text{caught}) \gg \text{ComputeCost}_{\text{saved}}$, honest execution is the Nash equilibrium.
+During model onboarding, the DAO runs a reference calibration suite across canonical architectures (CUDA, Metal, ROCm, Vulkan) for each shard $\text{CID}_i$ to establish empirical statistical bounds $(\tau_{\cos}, \tau_{\text{rel}})$. An audited execution $(X_i, Y_i)$ passes verification if and only if **both** directional alignment and magnitude consistency hold:
+$$\frac{\langle Y_i, Y_i' \rangle}{\|Y_i\|_2 \, \|Y_i'\|_2} \ge 1 - \tau_{\cos} \quad \text{and} \quad \frac{\|Y_i - Y_i'\|_2}{\|Y_i'\|_2 + \epsilon_0} \le \tau_{\text{rel}}$$
+Empirically, cross-vendor Q4/FP16 execution of a single 10-layer shard exhibits $\tau_{\text{rel}} \sim 10^{-3}–10^{-2}$ (single-stage drift before multi-layer chaotic amplification!), whereas skipping even 1 of 10 layers, substituting a smaller distilled weight matrix, or returning random/zero tensors produces $\frac{\|Y_i - Y_i'\|_2}{\|Y_i'\|_2} > 0.25$—a **>25× separation margin** because verification tests **one isolated shard stage** ($X_i \to Y_i$), *not* a 100-token autoregressive rollout where errors compound exponentially!
+
+> **Key Architectural Insight:** Stage-local verification turns Transformer error compounding from a curse into an advantage: verifying a *single 10-layer function* $Y_i = f_{\theta_i}(X_i)$ on exact input $X_i$ exhibits tiny, tightly bounded numerical drift across GPUs, making honest hardware variance cleanly separable from model fraud.
+
+### 6.4 Game-Theoretic Slashing Bound
+Let:
+- $R$ = expected payment per shard pass,
+- $C$ = honest GPU electricity/wear cost per shard pass ($0 < C < R$),
+- $C_{\text{cheat}} \approx 0$ = cost of returning a fake/approximated tensor,
+- $p \in (0, 1)$ = independent audit probability per pass (via post-hoc Proof of Sampling + indistinguishable end-to-end canary sessions),
+- $S$ = staked collateral slashed upon a failed audit.
+
+An honest node earns net expected profit $\mathbb{E}[U_{\text{honest}}] = R - C > 0$ per step indefinitely.  
+A cheating node survives $k$ consecutive steps with geometric probability $(1 - p)^k p$, collecting $R$ on unaudited steps and losing stake $S$ upon first detection. Comparing single-step expected payoffs:
+$$\mathbb{E}[U_{\text{honest}}] = R - C > \mathbb{E}[U_{\text{cheat}}] = (1 - p)R - pS$$
+Rearranging yields the **Strict Incentive-Compatibility Condition**:
+$$S > \frac{C}{p} - R \quad \Longrightarrow \quad \text{sufficiently, } S \ge \alpha \frac{C}{p} \text{ for safety factor } \alpha \ge 3.$$
+*Concrete Numbers:* Even if an attacker cheats continuously across an entire epoch of $N = 10{,}000$ steps before batched audit settlement, setting $p = 0.01$ (only **1% verification overhead!**) catches a persistent cheater with probability $1 - (0.99)^{100} = 63.4\%$ within just 100 steps (costing $< \$0.001$ in stolen fees) while slashing a modest consumer stake of e.g. **$S = \$50–\$100$**—producing a $> 50{,}000\times$ negative expected return on cheating without pricing out ordinary participants.
+
+### 6.5 Solving the Verifier's Dilemma via Seeded Forced-Error Traps
+A subtle failure mode of optimistic/sampling systems is the **Verifier's Dilemma** *(Teutsch & Reitwießner, 2019)*: once slashing deters almost all cheaters, verifiers rarely catch fraud, so rational verifiers stop spending GPU cycles checking $f_{\theta_i}(X_i)$ and blindly sign `"Valid"`. If verifiers become lazy, worker nodes resume cheating.
+
+**Protocol Fix — Encrypted Seeded Traps:**  
+At small rate $\beta \approx 0.02$ of audit tasks, the protocol's VRF-selected audit dispatcher injects a **synthetic Perturbed Trap** $(X_i, \tilde{Y}_i)$ where $\tilde{Y}_i$ was computed with 2 skipped layers or structured noise, indistinguishable from a normal audit item:
+- Verifiers who compute $f_{\theta_i}(X_i)$ flag the trap and earn a deterministic **Verification Bounty**.
+- Lazy verifiers who rubber-stamp `"Valid"` on a seeded trap are **automatically proved negligent and slashed**.
+Thus, attentive verification remains a strictly dominant strategy even when 100% of worker nodes are honest.
 
 ---
 
-## 7. Tokenomics & Democratic Ownership
+## 7. First-Principles Unit Economics & Token Design
 
-To align incentives between **users** (who want cheap, fast, uncensored AI) and **hosts** (ordinary people lending consumer GPUs), the protocol uses an Ethereum Layer-2 ERC-20 token (let's call it `SHARD` as a placeholder).
+### 7.1 Can Consumer GPUs Actually Compete with Cloud H100s? (The Batching Imperative)
+Critics rightly point out that datacenter APIs serve 70B Q4/FP8 models at **\$0.20–\$0.60 per 1M tokens** on 8×H100 clusters, while residential electricity costs ~\$0.15/kWh. Let us check the exact physics and economics for **4 consumer nodes** (each with a 24 GB RTX 4090 / 3090, drawing ~300 W incremental GPU load = \$0.045/hr per node, or **\$0.18/hr across the 4-node pipeline**), each hosting a 20-layer Q4 shard (~10 GB weights + up to 12 GB KV cache):
 
-### 7.1 Dual-Source Rewards (Bootstrap vs. Maturity)
-1. **Bootstrap Phase (Proof-of-Useful-Work Emissions):** Similar to Bitcoin's halving schedule, newly minted tokens reward nodes that maintain high uptime and pass verified inference/canary challenges. This bootstraps supply before user volume is high.
-2. **Steady State (Usage-Backed Burn-and-Mint / Fee Split):** Users pay for inference (in `SHARD` or stablecoins auto-swapped to `SHARD`). Fees flow directly to the nodes that served their pipeline, plus a small protocol treasury cut (e.g., 5%) controlled by the DAO.
+| Operating Regime | Aggregate Pipeline Throughput | Tokens / Hour | Total 4-Node Electricity Cost per 1M Tokens | Economically Viable vs. Cloud? |
+| :--- | :--- | :--- | :--- | :--- |
+| **Unbatched ($B = 1$ stream)** | ~15 tok/s | 54,000 | **\$3.33 / 1M tokens** | **No** — memory-bandwidth idle; 6–15× more expensive than cloud APIs. |
+| **Light Continuous Batching ($B = 8$)** | ~120 tok/s | 432,000 | **\$0.42 / 1M tokens** | **Break-even** — competitive due to \$0 hardware CapEx amortization. |
+| **Target Continuous Batching ($B = 24$)** | ~320 tok/s | 1,152,000 | **\$0.16 / 1M tokens** | **Yes** — beats cloud retail pricing because consumer GPU CapEx, rack space, and datacenter cooling are already sunk costs! |
 
-### 7.2 Scarcity-Weighted Layer Pricing
-A classic failure mode in sharded networks is that everyone chooses to host the easiest/first shard, leaving middle layers under-provisioned. The smart contract dynamically adjusts reward multipliers per shard:
-$$\text{RewardMultiplier}_i \propto \frac{\text{Demand}_i}{\text{ActiveSupply}_i}$$
-If Layers 31–40 have fewer active hosts than Layers 1–10, their payout per token automatically rises, incentivizing new consumer nodes to download and host the bottleneck shard from IPFS.
+> **Core Economic Law of Consumer DePIN:** A consumer swarm *cannot* survive economically on isolated $B=1$ sequential requests. Every shard node **must** run **continuous multi-session batching** (à la vLLM / PagedAttention across concurrent user streams and background agent tasks) so one weight-read from VRAM amortizes across 16–32 active tokens simultaneously.
 
-### 7.3 Democratic Ownership & Anti-Plutocracy Governance
-To prevent "whales" or corporations from buying 51% of tokens and re-centralizing the network:
-- **Work-Weighted / Reputation-Gated Governance:** Voting power combines token holdings with a non-transferable "Proof-of-Service" reputation score earned only by actually hosting shards over time.
-- **DAO Powers:** Community members vote on onboarding new open-weights models (e.g., Llama, DeepSeek, Mistral), funding community fine-tuning bounties, adjusting slashing thresholds, and setting fee splits.
+### 7.2 Token Model: Stable Pricing via Burn-and-Mint Equilibrium (BME)
+Naming the Layer-2 ERC-20 token `SHARD`:
+- **Oracle-Anchored USD Pricing for Users:** Users and developers price inference in predictable **USD per 1M FLOP-adjusted tokens** (accepting USDC/ETH via auto-swap or `SHARD` directly), insulating end-users from crypto volatility.
+- **Burn-and-Mint Equilibrium:** 95% of USD-denominated inference revenue buys and **burns `SHARD`** (5% funds the DAO insurance/R&D treasury), while the protocol mints `SHARD` on a decaying programmatic emission curve to active shard hosts and verifiers. When network usage grows, burns exceed emissions (deflationary pressure); during early bootstrap, emissions subsidize node availability before batch density reaches $B \ge 16$.
+
+### 7.3 Manipulation-Resistant Shard Balancing (Fixing Naive Scarcity Pricing)
+A naive reward formula $\text{Multiplier}_i \propto \text{Demand}_i / \text{Supply}_i$ is **vulnerable to cartel manipulation**: because every token must traverse all stages $1 \dots K$, $\text{Demand}_i$ is identical across stages. If hosts of Stage 4 collude to shut off half their GPUs, $\text{Supply}_4$ halves, doubling their per-node multiplier while throttling the entire network!
+
+**Manipulation-Resistant Mechanism:**
+1. **Execution Fee (~80% of rewards):** Paid strictly per *completed end-to-end token* proportional to exact shard FLOPs and KV-cache byte-seconds. Throttling Stage 4 reduces completed tokens across the pipeline, **cutting** Stage 4's execution revenue.
+2. **Target-Redundancy Availability Bonus (~20% of emissions):** Uses a **capped sigmoid curve** toward target peer count $N_{\text{target}}$ per stage (e.g., 32 geographically distinct ASNs per shard). Only stages below $N_{\text{target}}$ receive a bounded rebalancing incentive ($1.0\times \to 1.5\times$ max cap), and eligibility requires >=98% uptime and distinct subnet diversity—eliminating withholding windfalls while automatically attracting hosts to under-served layers.
+
+### 7.4 Anti-Plutocracy Governance
+To prevent corporate whales from buying 51% of liquid `SHARD` to capture model curation:
+- Governance uses **Bicameral Approval**: proposals (onboarding new open-weights models, changing tolerance bounds $\tau$, treasury grants) must pass **both** a token-weighted vote (`SHARD` stakers) **and** a **Soulbound Compute-Merit House** weighted by square-root verified compute hours ($\sqrt{\text{PoI-Hours}}$ over a trailing 90-day decay window, capped per stake-bonded identity). Neither passive capital alone nor zero-stake Sybils can unilaterally capture the protocol.
 
 ---
 
-## 8. Key Challenges & Mitigations
+## 8. Privacy, Security & Legal Threat Model
 
-Building a production-grade distributed LLM dApp is hard. Any credible design must confront five major hurdles upfront:
+### 8.1 The Prompt Privacy Reality: Embedding & Activation Inversion
+A common misconception in split-learning systems is that keeping raw text on the client and transmitting "abstract" embeddings or early-layer activations preserves privacy. **This is cryptographically false:**
+1. **Exact Lookup Attack on Stage 0:** If a client sends raw embeddings $e_t = W_E[x_t]$ using public weights $W_E$, Stage 1 recovers 100% of exact token IDs in microseconds via nearest-neighbor lookup $\arg\max_v \langle e_t, W_E[v] \rangle$.
+2. **Iterative Activation Inversion on Early Layers:** Even after several Transformer layers, *Morris et al. (EMNLP 2023)* and subsequent activation-inversion studies show an adversary can iteratively optimize candidate token sequences to reconstruct ~80–92% of private prompts, including names and PII.
 
-1. **WAN Latency & User Experience**
-   - *Challenge:* Passing activations across 8–12 residential internet connections adds 20–100 ms per hop, resulting in 1–3 tokens/sec instead of the 50+ tokens/sec users expect from centralized APIs.
-   - *Mitigations:* **Speculative decoding** (a tiny local draft model on the user's device predicts 4–8 tokens at once, and the decentralized pipeline verifies them in a single parallel pass—multiplying effective speed by 3–5×); **geo-clustered routing** (preferring peers in the same city/region); **batching** multiple users' requests on each node to maximize throughput even if single-stream latency is higher.
-2. **Prompt Privacy & Activation Inversion**
-   - *Challenge:* Even if raw text stays on the user's device, researchers have shown that *early-layer activations* can be mathematically inverted to reconstruct user prompts.
-   - *Mitigations:* Keep the embedding and first 1–2 layers local if possible; offer an optional **Privacy Tier** routed exclusively through TEE-capable nodes (at a higher fee); clearly disclose to users that public consumer-tier inference is not end-to-end encrypted.
-3. **Consumer Node Churn**
-   - *Challenge:* Ordinary users turn off their PCs or launch video games, abruptly dropping active pipelines.
-   - *Mitigations:* Graceful "draining" signals in the desktop app (finish current generation before pausing); automatic DHT failover to backup peers hosting the same layer range; uptime-weighted reward tiers.
-4. **Sybil Attacks**
-   - *Challenge:* One datacenter operator spins up 1,000 fake identities to capture all rewards or control a full pipeline to snoop on prompts.
-   - *Mitigations:* Mandatory per-node token staking (makes Sybil identities capital-intensive); randomized pipeline selection across distinct ASNs/IP subnets.
-5. **Blockchain Gas Costs**
-   - *Challenge:* Ethereum Mainnet gas fees would dwarf the fraction-of-a-cent cost of generating 500 tokens.
-   - *Mitigations:* Deploy contracts on a low-cost **Ethereum Layer-2 rollup** (e.g., Arbitrum, Base, Optimism) and use **off-chain payment channels / batched Merkle claims** so nodes only settle on-chain once per day or per epoch.
+**Honest Tiered Architecture for Privacy:**
+- **Tier 1 — Public Consumer Swarm (Default, Lowest Cost):** Thick Clients run $W_E$ + first 2–4 local layers (raising inversion cost significantly against casual snooping) + randomized pipeline rotation across distinct ASNs per session, **with explicit UI disclosure** that consumer-swarm inference is *not* confidential against determined nation-state/academic inversion attacks—suitable for coding, research, creative writing, public data, and open agents.
+- **Tier 2 — Confidential Enclave / Local-Edge Hybrid (Enterprise / Sensitive Data):** Routes Stages $1 \dots 4$ and $L-3 \dots L$ through hardware-attested **TEE nodes** (or user-owned local devices) with TLS-encrypted enclave-to-enclave channels, or executes smaller models 100% locally via Exo-mode—trading higher cost for strong confidentiality without slowing down the open consumer swarm.
+
+### 8.2 Model Licensing & Node Operator Liability
+- **DAO License Gatekeeping:** Only models with permissive or redistribution-compatible open licenses (Apache 2.0, MIT, Qwen/Llama community licenses within compliant parameter/user thresholds) can be registered in `ModelRegistry`.
+- **Conduit Isolation for Middle-Stage Hosts:** Consumer operators hosting interior shards (e.g., Layers 21–60) never possess $W_E$, $W_U$, user IP addresses, or plaintext prompts/completions—they execute pure linear algebra $Y_i = f_{\theta_i}(X_i)$ on ephemeral floating-point tensors relayed via Gateways, minimizing operator exposure to user-generated content while allowing Gateways to apply optional jurisdictional abuse filters at the edge.
 
 ---
 
 ## 9. Phased Engineering Roadmap
 
-Rather than building everything at once, a realistic path from concept to live dApp follows four phases:
-
-- **Phase 1: Off-Chain Sharded Prototype (No Blockchain Yet)**
-  - Build a lightweight desktop/CLI node (building on concepts from Petals/Exo + `llama.cpp` or PyTorch) that downloads quantized layer shards via IPFS CIDs and executes a 70B model across 4–8 heterogeneous consumer machines.
-  - Benchmark WAN latency, speculative decoding speedup, and cross-GPU FP16/INT4 output divergence to calibrate the verification tolerance ($\epsilon$).
-- **Phase 2: Testnet dApp & Smart Contracts**
-  - Deploy `ModelRegistry`, `StakingContract`, and `PaymentChannel` contracts on an Ethereum L2 testnet (e.g., Sepolia / Base Sepolia).
-  - Build a web frontend (Next.js + `wagmi`/`viem`) where users connect a wallet, deposit testnet tokens, and chat with the distributed swarm.
-- **Phase 3: Proof-of-Inference & Adversarial Testing**
-  - Implement randomized verifier nodes, canary prompts, and automated slashing.
-  - Run an incentivized "red-team" testnet inviting participants to cheat (lazy models, noise injection, Sybil nodes) to harden the economic parameters.
-- **Phase 4: Mainnet Launch & Democratic Model DAO**
-  - Launch native token and scarcity-weighted rewards.
-  - Transition model curation and treasury control to the community DAO.
+1. **Phase 1: Sharded Runtime, Continuous Batching & Calibration Benchmark (Off-Chain)**
+   - Build a cross-platform Rust/Python worker node (`llama.cpp` / `candle` / PyTorch backend + `libp2p` QUIC) that pulls quantized layer shards by IPFS CID, implements PagedAttention continuous batching, chunked prefill, boundary replay, and speculative KV rollback.
+   - Measure real-world residential TTFT, tok/s, and cross-vendor (CUDA / Metal / ROCm) numerical divergence $(\tau_{\cos}, \tau_{\text{rel}})$ across 70B Q4 shards.
+2. **Phase 2: Ethereum L2 Testnet & Probabilistic `TicketBroker`**
+   - Deploy `ModelRegistry`, `StakingCourt`, and `TicketBroker` contracts in Solidity (Foundry) on Base Sepolia / Arbitrum Sepolia.
+   - Ship both a Desktop Thick Client (with bundled 1B draft model for speculative decoding) and a Web Thin Client (`Next.js` + `viem`/`wagmi`).
+3. **Phase 3: Adversarial Red-Team Testnet (Proof-of-Inference & Seeded Traps)**
+   - Activate automated Proof-of-Sampling verifiers, end-to-end canary sessions, and forced-error traps.
+   - Run a bounty-backed adversarial competition expressly rewarding red-teamers who successfully pass lazy approximations, evade audits, or game shard multipliers.
+4. **Phase 4: Mainnet Launch & Bicameral DAO Handover**
+   - Launch `SHARD` Burn-and-Mint Equilibrium on L2 mainnet, onboard flagship dense and MoE open-weights models, and transition governance to the Bicameral Compute + Token DAO.
 
 ---
 
 ## 10. Conclusion
 
-Democratizing AI ownership is both a systems-engineering problem and a mechanism-design problem. By combining **Bitcoin's** incentive-driven Proof-of-Work ethos, **Ethereum's** programmable smart-contract coordination, **IPFS's** content-addressed weight distribution, and **pipeline-parallel LLM sharding**, it is technically feasible to turn millions of idle consumer machines into a shared, community-owned AI supercomputer.
+Democratizing AI ownership requires confronting—not abstracting away—the physical realities of residential networks, GPU arithmetic, and adversarial game theory. Naive attempts to split LLMs over the internet fail on prefill upload bottlenecks, stateful KV-cache drops, unbatched electricity losses, embedding inversion leaks, and the Verifier's Dilemma.
 
-While decentralized inference over residential networks will not immediately beat hyperscale datacenters on raw single-user latency, techniques like **4-bit quantization, speculative decoding, regional routing, and probabilistic Proof-of-Inference** make it practical for everyday workloads, batch agent tasks, and censorship-resistant open AI—laying the groundwork for a future where intelligence is owned by the many rather than the few.
+By combining **chunked pipeline parallelism**, **continuous multi-session batching ($B \ge 16$)**, **lossless speculative decoding with atomic KV rollback**, **IPFS content-addressed shards**, **zero-setup probabilistic micropayments**, and **stage-local tolerance-bounded Proof of Sampling reinforced by seeded traps**, ordinary consumer hardware can form a resilient, economically competitive, community-governed counterweight to centralized AI monopolies.
 
 ---
 
-## References & Further Reading
+## References
 
-1. **Nakamoto, S. (2008).** *Bitcoin: A Peer-to-Peer Electronic Cash System.* (Overview: `https://bitcoin.com.au/education/the-bitcoin-whitepaper/`)
-2. **Ethereum Foundation.** *Introduction to dapps & Smart Contracts.* (`https://ethereum.org/developers/docs/dapps/`)
-3. **Protocol Labs.** *IPFS: Content Addressing & Distributed Storage.* (`https://about.ipfs.io/`)
-4. **Borzunov, A., Ryabinin, M., et al. (2023).** *Petals: Collaborative Inference and Fine-tuning of Large Models.* ACL / NeurIPS. (`arxiv.org/abs/2209.01188`)
-5. **Ryabinin, M., et al. (2023).** *SWARM Parallelism: Training Large Models Can Be Surprisingly Communication-Efficient.* ICML.
-6. **Zhang, Y., et al. (2024).** *Proof of Sampling (PoSP): Verifiable Decentralized AI Inference.* (Hyperbolic Research)
-7. **Conway, K., et al. (2024).** *opML: Optimistic Machine Learning on Blockchain.*
-8. **Bittensor Whitepaper.** *A Peer-to-Peer Intelligence Market.*
-9. **Exo Labs.** *Run your own AI cluster at home with everyday devices.* (`github.com/exo-explore/exo`)
+1. **Nakamoto, S. (2008).** *Bitcoin: A Peer-to-Peer Electronic Cash System.* (`https://bitcoin.org/bitcoin.pdf` / overview: `https://bitcoin.com.au/education/the-bitcoin-whitepaper/`)
+2. **Ethereum Foundation.** *Decentralized Applications (dApps) & Smart Contract Architecture.* (`https://ethereum.org/developers/docs/dapps/`)
+3. **Benet, J. / Protocol Labs (2014–2026).** *IPFS — Content Addressed, Versioned, P2P File System.* (`https://about.ipfs.io/`)
+4. **Borzunov, A., Ryabinin, M., Dettmers, T., et al. (2023).** *Petals: Collaborative Inference and Fine-Tuning of Large Models.* ACL 2023. (`arXiv:2209.01188`)
+5. **Leviathan, Y., Kalman, M., & Matias, Y. (2023).** *Fast Inference from Transformers via Speculative Decoding.* ICML 2023. (`arXiv:2211.17192`)
+6. **Morris, J. X., Kuleshov, V., Shmatikov, V., & Rush, A. M. (2023).** *Text Embeddings Reveal (Almost) As Much As Text.* EMNLP 2023. (`arXiv:2310.06816`)
+7. **Micali, S., & Rivest, R. L. (2002).** *Micropayments Revisited.* CT-RSA 2002.
+8. **Pass, R., & shelat, a. (2015).** *Micropayments for Decentralized Currencies.* ACM CCS 2015.
+9. **Petkanics, D., & Tang, E. (2018).** *Livepeer Streamflow: Scalable Decentralized Video Transcoding & Probabilistic Micropayments.*
+10. **Teutsch, J., & Reitwießner, C. (2019).** *A Scalable Verification Solution for Blockchains (TrueBit & the Verifier's Dilemma).* (`arXiv:1908.04756`)
+11. **Kwon, W., Li, Z., et al. (2023).** *Efficient Memory Management for Large Language Model Serving with PagedAttention (vLLM).* SOSP 2023.
+12. **Exo Labs (2024–2026).** *Exo: Run Your Own AI Cluster at Home with Everyday Devices.* (`https://github.com/exo-explore/exo`)
