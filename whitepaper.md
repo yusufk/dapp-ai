@@ -1,7 +1,9 @@
 # Democratizing AI Ownership: A Decentralized Application for Distributed Large Language Model Hosting and Proof-of-Inference
 
-**Working Draft — Research & Architecture Paper**  
+**Author:** Yusuf Kaka  
+**Status:** Working Draft — Research & Architecture Paper  
 **Date:** November 2026  
+**License:** Creative Commons Attribution 4.0 International (CC BY 4.0)  
 
 ---
 
