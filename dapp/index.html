@@ -4,25 +4,31 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>dapp-ai — Decentralized Sharded LLM Swarm</title>
+  <title>dapp-ai — Live Sharded LLM Pipeline Visualizer</title>
   <style>
     :root {
       --bg-light: #f6f8fa;
-      --bg-dark: #0d1117;
+      --bg-dark: #090d16;
       --surface-light: #ffffff;
-      --surface-dark: #161b22;
+      --surface-dark: #111827;
       --border-light: #d0d7de;
-      --border-dark: #30363d;
-      --text-light: #1f2328;
-      --text-dark: #e6edf3;
+      --border-dark: #1f2937;
+      --text-light: #0f172a;
+      --text-dark: #f1f5f9;
       --muted-light: #59636e;
-      --muted-dark: #8b949e;
-      --accent-light: #0969da;
-      --accent-dark: #58a6ff;
-      --ok-light: #1a7f37;
-      --ok-dark: #3fb950;
+      --muted-dark: #94a3b8;
+      --accent-light: #2563eb;
+      --accent-dark: #60a5fa;
+      --accent-soft-light: #eff6ff;
+      --accent-soft-dark: #172554;
+      --ok-light: #15803d;
+      --ok-dark: #4ade80;
+      --ok-soft-light: #f0fdf4;
+      --ok-soft-dark: #052e16;
       --danger-light: #cf222e;
-      --danger-dark: #f85149;
+      --danger-dark: #f87171;
+      --danger-soft-light: #fef2f2;
+      --danger-soft-dark: #450a0a;
 
       --bg: var(--bg-light);
       --surface: var(--surface-light);
@@ -30,8 +36,11 @@
       --text: var(--text-light);
       --muted: var(--muted-light);
       --accent: var(--accent-light);
+      --accent-soft: var(--accent-soft-light);
       --ok: var(--ok-light);
+      --ok-soft: var(--ok-soft-light);
       --danger: var(--danger-light);
+      --danger-soft: var(--danger-soft-light);
 
       @media (prefers-color-scheme: dark) {
         --bg: var(--bg-dark);
@@ -40,8 +49,11 @@
         --text: var(--text-dark);
         --muted: var(--muted-dark);
         --accent: var(--accent-dark);
+        --accent-soft: var(--accent-soft-dark);
         --ok: var(--ok-dark);
+        --ok-soft: var(--ok-soft-dark);
         --danger: var(--danger-dark);
+        --danger-soft: var(--danger-soft-dark);
       }
 
       @supports (color: light-dark(white, black)) {
@@ -51,8 +63,11 @@
         --text: light-dark(var(--text-light), var(--text-dark));
         --muted: light-dark(var(--muted-light), var(--muted-dark));
         --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-soft: light-dark(var(--accent-soft-light), var(--accent-soft-dark));
         --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --ok-soft: light-dark(var(--ok-soft-light), var(--ok-soft-dark));
         --danger: light-dark(var(--danger-light), var(--danger-dark));
+        --danger-soft: light-dark(var(--danger-soft-light), var(--danger-soft-dark));
       }
 
       color-scheme: light dark;
@@ -68,7 +83,7 @@
       line-height: 1.5;
     }
     header {
-      padding: 1.25rem 1.5rem;
+      padding: 1rem 1.5rem;
       border-bottom: 1px solid var(--border);
       background: var(--surface);
       display: flex;
@@ -77,28 +92,138 @@
       align-items: center;
       gap: 0.75rem;
     }
-    header h1 { margin: 0; font-size: 1.2rem; }
-    .subtitle { color: var(--muted); font-size: 0.875rem; }
+    header h1 { margin: 0; font-size: 1.15rem; }
+    .subtitle { color: var(--muted); font-size: 0.84rem; }
     main {
-      max-width: 1120px;
-      margin: 1.5rem auto;
+      max-width: 1180px;
+      margin: 1.25rem auto;
       padding: 0 1.25rem 2.5rem;
       display: grid;
-      grid-template-columns: 1.35fr 1fr;
-      gap: 1.25rem;
+      gap: 1.15rem;
     }
-    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 1.15rem;
+    }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 1.15rem 1.25rem;
+      border-radius: 12px;
+      padding: 1.1rem 1.25rem;
     }
-    .card h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+    .card h2 { margin: 0 0 0.65rem; font-size: 0.98rem; display: flex; justify-content: space-between; align-items: center; }
+
+    /* Live Pipeline Visualizer */
+    .pipeline {
+      display: grid;
+      grid-template-columns: 1fr auto 1.15fr auto 1.15fr auto 1.15fr auto 1fr;
+      align-items: stretch;
+      gap: 0.45rem;
+    }
+    @media (max-width: 960px) {
+      .pipeline { grid-template-columns: 1fr; }
+      .arrow { transform: rotate(90deg); justify-self: center; }
+    }
+    .node-box {
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 0.7rem 0.75rem;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
+    }
+    .node-box.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+    }
+    .node-box.ok {
+      border-color: var(--ok);
+      background: var(--ok-soft);
+    }
+    .node-box.danger {
+      border-color: var(--danger);
+      background: var(--danger-soft);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent);
+    }
+    .node-title { font-weight: 700; font-size: 0.84rem; display: flex; justify-content: space-between; align-items: center; gap: 0.3rem; }
+    .node-layers { font-size: 0.75rem; color: var(--muted); margin-top: 0.15rem; }
+    .node-live {
+      margin-top: 0.45rem;
+      padding-top: 0.4rem;
+      border-top: 1px dashed var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.72rem;
+      color: var(--text);
+      min-height: 2.2rem;
+    }
+    .arrow {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 1.15rem;
+      font-weight: 700;
+      padding: 0 0.1rem;
+      transition: color 0.15s ease;
+    }
+    .arrow.lit { color: var(--accent); }
+    .arrow small { font-size: 0.64rem; font-family: ui-monospace, monospace; font-weight: 500; }
+
+    .verifier-bar {
+      margin-top: 0.8rem;
+      padding: 0.65rem 0.9rem;
+      border-radius: 9px;
+      border: 1px dashed var(--border);
+      background: var(--bg);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.6rem;
+      font-size: 0.82rem;
+    }
+    .verifier-bar.ok { border-color: var(--ok); background: var(--ok-soft); }
+    .verifier-bar.danger { border-color: var(--danger); background: var(--danger-soft); }
+
+    /* Token Assembly Tape */
+    .tape {
+      margin-top: 0.75rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+      max-height: 112px;
+      overflow-y: auto;
+      padding: 0.5rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .tok-chip {
+      display: inline-block;
+      padding: 0.12rem 0.42rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      cursor: help;
+    }
+    .tok-chip.newest {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      font-weight: 700;
+    }
+
     textarea {
       width: 100%;
-      min-height: 84px;
-      padding: 0.75rem;
+      min-height: 76px;
+      padding: 0.7rem;
       border-radius: 8px;
       border: 1px solid var(--border);
       background: var(--bg);
@@ -112,13 +237,13 @@
       align-items: center;
       justify-content: space-between;
       gap: 0.75rem;
-      margin-top: 0.75rem;
+      margin-top: 0.65rem;
     }
     label.toggle {
       display: inline-flex;
       align-items: center;
       gap: 0.45rem;
-      font-size: 0.875rem;
+      font-size: 0.85rem;
       cursor: pointer;
     }
     button {
@@ -126,105 +251,174 @@
       color: #fff;
       border: none;
       border-radius: 8px;
-      padding: 0.55rem 1.1rem;
+      padding: 0.55rem 1.15rem;
       font: inherit;
       font-weight: 600;
       cursor: pointer;
     }
     button:disabled { opacity: 0.55; cursor: wait; }
     .output-box {
-      margin-top: 1rem;
-      padding: 0.9rem;
+      margin-top: 0.85rem;
+      padding: 0.85rem;
       border-radius: 8px;
       border: 1px solid var(--border);
       background: var(--bg);
-      min-height: 92px;
+      min-height: 82px;
       white-space: pre-wrap;
-      font-size: 0.95rem;
+      font-size: 0.96rem;
     }
     .pill {
       display: inline-block;
-      padding: 0.15rem 0.55rem;
+      padding: 0.12rem 0.5rem;
       border-radius: 999px;
-      font-size: 0.75rem;
-      font-weight: 600;
+      font-size: 0.72rem;
+      font-weight: 700;
       border: 1px solid var(--border);
     }
     .pill.ok { color: var(--ok); border-color: var(--ok); }
     .pill.danger { color: var(--danger); border-color: var(--danger); }
-    .kv-list { display: grid; gap: 0.45rem; font-size: 0.85rem; }
-    .kv-row { display: flex; justify-content: space-between; gap: 0.75rem; border-bottom: 1px dashed var(--border); padding-bottom: 0.35rem; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; word-break: break-all; }
+    .kv-list { display: grid; gap: 0.4rem; font-size: 0.84rem; }
+    .kv-row { display: flex; justify-content: space-between; gap: 0.75rem; border-bottom: 1px dashed var(--border); padding-bottom: 0.3rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; word-break: break-all; }
     .stack { display: grid; gap: 1rem; }
-    .stage-grid { display: grid; gap: 0.55rem; margin-top: 0.5rem; }
-    .stage-item {
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 0.6rem 0.75rem;
-      background: var(--bg);
-      font-size: 0.82rem;
-    }
+    .stage-grid { display: grid; gap: 0.5rem; }
+    .stage-item { border: 1px solid var(--border); border-radius: 8px; padding: 0.55rem 0.7rem; background: var(--bg); font-size: 0.8rem; }
   </style>
 </head>
 <body>
   <header>
     <div>
-      <h1>dapp-ai — Decentralized Sharded LLM Swarm</h1>
-      <div class="subtitle">Sharded Open-Weights LLM (3 IPFS Shards) + Residual-Delta Proof-of-Inference + Ethereum L2 Smart Contracts</div>
+      <h1>dapp-ai — Live Sharded LLM Pipeline Visualizer</h1>
+      <div class="subtitle">Watch your prompt split across 3 independent IPFS-verified worker nodes, assemble word-by-word, and settle on Ethereum L2</div>
     </div>
     <div style="display:flex; gap:1rem; align-items:center;">
-      <a href="/network" style="color:var(--accent); font-weight:600; font-size:0.9rem; text-decoration:none;">Network Explorer ↗</a>
+      <a href="/network" style="color:var(--accent); font-weight:600; font-size:0.88rem; text-decoration:none;">Network Explorer ↗</a>
       <span id="status-pill" class="pill ok">Connected to Local Hardhat EVM</span>
     </div>
   </header>
 
   <main>
-    <section class="stack">
-      <div class="card">
-        <h2>Distributed Inference Prompt</h2>
-        <form id="chat-form">
-          <textarea id="prompt-input" aria-label="Prompt">Hello, how are you? Explain decentralized AI in two sentences.</textarea>
-          <div class="controls">
-            <label class="toggle">
-              <input type="checkbox" id="cheater-toggle">
-              <span>Route Stage 1 through <strong>Cheating Node</strong> (skips 2 layers → triggers on-chain slash)</span>
-            </label>
-            <button id="send-btn" type="submit">Run Distributed Inference</button>
+    <!-- LIVE PIPELINE ASSEMBLY LINE -->
+    <section class="card">
+      <h2>
+        <span>How the Task Is Split &amp; Assembled Live</span>
+        <span id="pipeline-status" class="subtitle">Idle — submit a prompt below to watch activations hop across workers</span>
+      </h2>
+
+      <div class="pipeline">
+        <div class="node-box" id="box-edge-in">
+          <div>
+            <div class="node-title"><span>Your Device</span><span class="pill">EDGE</span></div>
+            <div class="node-layers">Tokenizer + Embedding</div>
           </div>
-        </form>
-        <div id="output" class="output-box">Click "Run Distributed Inference" to stream tokens across 3 independent GPT-2 shard nodes and settle live on-chain tickets.</div>
+          <div class="node-live" id="live-edge-in">Turns text into token vectors</div>
+        </div>
+
+        <div class="arrow" id="arr-0"><span>→</span><small id="arr-0-lbl">INT8</small></div>
+
+        <div class="node-box" id="box-stage-0">
+          <div>
+            <div class="node-title"><span id="name-stage-0">Worker 0</span><span class="pill ok" id="badge-stage-0">S0</span></div>
+            <div class="node-layers" id="layers-stage-0">Layers 0–7 (Shard 0)</div>
+          </div>
+          <div class="node-live" id="live-stage-0">Waiting for activations…</div>
+        </div>
+
+        <div class="arrow" id="arr-1"><span>→</span><small id="arr-1-lbl">INT8</small></div>
+
+        <div class="node-box" id="box-stage-1">
+          <div>
+            <div class="node-title"><span id="name-stage-1">Worker 1</span><span class="pill ok" id="badge-stage-1">S1</span></div>
+            <div class="node-layers" id="layers-stage-1">Layers 8–15 (Shard 1)</div>
+          </div>
+          <div class="node-live" id="live-stage-1">Waiting for activations…</div>
+        </div>
+
+        <div class="arrow" id="arr-2"><span>→</span><small id="arr-2-lbl">INT8</small></div>
+
+        <div class="node-box" id="box-stage-2">
+          <div>
+            <div class="node-title"><span id="name-stage-2">Worker 2</span><span class="pill ok" id="badge-stage-2">S2</span></div>
+            <div class="node-layers" id="layers-stage-2">Layers 16–23 (Shard 2)</div>
+          </div>
+          <div class="node-live" id="live-stage-2">Waiting for activations…</div>
+        </div>
+
+        <div class="arrow" id="arr-3"><span>→</span><small>Logits</small></div>
+
+        <div class="node-box" id="box-edge-out">
+          <div>
+            <div class="node-title"><span>Assembled</span><span class="pill">OUT</span></div>
+            <div class="node-layers">Sample Next Token</div>
+          </div>
+          <div class="node-live" id="live-edge-out">0 tokens assembled</div>
+        </div>
       </div>
 
-      <div class="card">
-        <h2>Last Execution Telemetry &amp; On-Chain Settlement</h2>
-        <div id="telemetry" class="kv-list">
-          <div class="subtitle">No prompt executed yet.</div>
-        </div>
+      <div class="verifier-bar" id="verifier-bar">
+        <div><strong>Residual-Delta PoI Verifier:</strong> <span id="verifier-text">Audits Stage 1 (Δ = Y − X) against IPFS CID weights after generation.</span></div>
+        <span id="verifier-pill" class="pill">STANDBY</span>
       </div>
     </section>
 
-    <aside class="stack">
-      <div class="card">
-        <h2>On-Chain Escrow &amp; PoI Verifier</h2>
-        <div id="chain-summary" class="kv-list">
-          <div class="subtitle">Loading Ethereum state...</div>
+    <section class="two-col">
+      <div class="stack">
+        <div class="card">
+          <h2>Prompt &amp; Live Assembled Answer</h2>
+          <form id="chat-form">
+            <textarea id="prompt-input" aria-label="Prompt">Hello, how are you? Explain decentralized AI in two sentences.</textarea>
+            <div class="controls">
+              <label class="toggle">
+                <input type="checkbox" id="cheater-toggle">
+                <span>Inject <strong>Cheating Worker</strong> on Stage 1 (skips 2 layers → triggers on-chain slash)</span>
+              </label>
+              <button id="send-btn" type="submit">Run Distributed Inference</button>
+            </div>
+          </form>
+          <div id="output" class="output-box">Click "Run Distributed Inference" to watch each word get built across Worker 0 → Worker 1 → Worker 2 in real time.</div>
+          <div style="margin-top:0.65rem; font-size:0.78rem; color:var(--muted);">
+            <strong>Token-by-Token Assembly Tape</strong> (hover any token chip to inspect which 3 workers built it &amp; their hop times):
+          </div>
+          <div id="token-tape" class="tape"></div>
+        </div>
+
+        <div class="card">
+          <h2>On-Chain Settlement &amp; Proof-of-Inference Receipt</h2>
+          <div id="telemetry" class="kv-list">
+            <div class="subtitle">No prompt settled yet.</div>
+          </div>
         </div>
       </div>
 
-      <div class="card">
-        <h2>ModelRegistry Shards &amp; Staked Workers</h2>
-        <div id="workers-list" class="stage-grid"></div>
-      </div>
-    </aside>
+      <aside class="stack">
+        <div class="card">
+          <h2>On-Chain Escrow &amp; PoI Verifier</h2>
+          <div id="chain-summary" class="kv-list">
+            <div class="subtitle">Loading Ethereum state…</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>ModelRegistry Shards &amp; Staked Workers</h2>
+          <div id="workers-list" class="stage-grid"></div>
+        </div>
+      </aside>
+    </section>
   </main>
 
   <script>
     const outputEl = document.getElementById("output");
+    const tapeEl = document.getElementById("token-tape");
     const telemetryEl = document.getElementById("telemetry");
     const summaryEl = document.getElementById("chain-summary");
     const workersEl = document.getElementById("workers-list");
     const sendBtn = document.getElementById("send-btn");
     const form = document.getElementById("chat-form");
+    const cheaterToggle = document.getElementById("cheater-toggle");
+    const pipelineStatus = document.getElementById("pipeline-status");
+    const verifierBar = document.getElementById("verifier-bar");
+    const verifierText = document.getElementById("verifier-text");
+    const verifierPill = document.getElementById("verifier-pill");
 
     function kvRow(label, value, extraClass = "") {
       const row = document.createElement("div");
@@ -239,22 +433,54 @@
       return row;
     }
 
+    function resetPipelineVisuals(useCheater) {
+      ["box-edge-in", "box-stage-0", "box-stage-1", "box-stage-2", "box-edge-out"].forEach((id) => {
+        document.getElementById(id).className = "node-box";
+      });
+      ["arr-0", "arr-1", "arr-2", "arr-3"].forEach((id) => {
+        document.getElementById(id).className = "arrow";
+      });
+      if (useCheater) {
+        document.getElementById("name-stage-1").textContent = "Cheater Worker 1";
+        document.getElementById("badge-stage-1").className = "pill danger";
+        document.getElementById("badge-stage-1").textContent = "SKIPS 2L";
+      } else {
+        document.getElementById("name-stage-1").textContent = "Worker 1";
+        document.getElementById("badge-stage-1").className = "pill ok";
+        document.getElementById("badge-stage-1").textContent = "S1";
+      }
+      verifierBar.className = "verifier-bar";
+      verifierPill.className = "pill";
+      verifierPill.textContent = "AUDITING…";
+      verifierText.textContent = "Recording hop receipts & boundary activations for Stage 1…";
+    }
+
+    function pulseStage(id, arrId, ms = 180) {
+      const box = document.getElementById(id);
+      const arr = arrId ? document.getElementById(arrId) : null;
+      box.classList.add("active");
+      if (arr) arr.classList.add("lit");
+      setTimeout(() => {
+        box.classList.remove("active");
+        if (arr) arr.classList.remove("lit");
+      }, ms);
+    }
+
     function renderState(state) {
       summaryEl.replaceChildren(
-        kvRow("Model (ModelRegistry)", `${state.model.modelName} (${state.model.licenseId})`),
+        kvRow("Active Model", `${state.model.modelName} (${state.model.licenseId})`),
         kvRow("User TicketBroker Escrow", `${Number(state.user.escrowDepositShard).toFixed(2)} SHARD`, "mono"),
         kvRow("Verifier Balance (Bounties)", `${Number(state.verifier.balanceShard).toFixed(2)} SHARD`, "mono"),
         kvRow("Total SHARD Supply (BME)", `${Number(state.totalSupplyShard).toFixed(2)} SHARD`, "mono"),
-        kvRow("TicketBroker Contract", state.contracts.TicketBroker.slice(0, 18) + "…", "mono"),
-        kvRow("StakingCourt Contract", state.contracts.StakingCourt.slice(0, 18) + "…", "mono")
+        kvRow("TicketBroker", state.contracts.TicketBroker.slice(0, 18) + "…", "mono"),
+        kvRow("StakingCourt", state.contracts.StakingCourt.slice(0, 18) + "…", "mono")
       );
 
       workersEl.replaceChildren();
-      for (const [key, w] of Object.entries(state.workers)) {
+      for (const [, w] of Object.entries(state.workers)) {
         const div = document.createElement("div");
         div.className = "stage-item";
         const cid = state.model.stageCids[w.stage] || "";
-        const badge = w.active ? "ACTIVE" : "SLASHED";
         const header = document.createElement("div");
         header.style.display = "flex";
         header.style.justifyContent = "space-between";
@@ -262,12 +488,12 @@
         title.textContent = `${w.nodeId} (Stage ${w.stage})`;
         const pill = document.createElement("span");
         pill.className = `pill ${w.active ? "ok" : "danger"}`;
-        pill.textContent = badge;
+        pill.textContent = w.active ? "ACTIVE" : "SLASHED";
         header.append(title, pill);
 
         const meta = document.createElement("div");
         meta.className = "mono";
-        meta.style.marginTop = "0.3rem";
+        meta.style.marginTop = "0.25rem";
         meta.textContent = `Stake: ${w.stakeShard} SHARD | Earned: ${w.balanceShard} SHARD`;
 
         const cidEl = document.createElement("div");
@@ -282,16 +508,22 @@
 
     async function refreshState() {
       const res = await fetch("/api/state");
-      const data = await res.json();
-      renderState(data);
+      renderState(await res.json());
     }
+
+    cheaterToggle.addEventListener("change", () => resetPipelineVisuals(cheaterToggle.checked));
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       sendBtn.disabled = true;
-      outputEl.textContent = "Running distributed 3-node GPT-2 inference & on-chain settlement...";
+      const useCheater = cheaterToggle.checked;
+      resetPipelineVisuals(useCheater);
+      outputEl.textContent = "";
+      tapeEl.replaceChildren();
+      pipelineStatus.textContent = "Splitting prompt & streaming activations across 3 workers…";
+
       try {
-        const res = await fetch("/api/chat", {
+        const res = await fetch("/api/chat/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -300,36 +532,116 @@
             temperature: 0.7,
             top_p: 0.9,
             repetition_penalty: 1.15,
-            use_cheater: document.getElementById("cheater-toggle").checked
+            use_cheater: useCheater
           })
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Request failed");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-        outputEl.textContent = data.full_text;
-        const rows = [
-          kvRow("Throughput", `${data.metrics.tokens_per_sec} tok/s (${data.metrics.generated_tokens} tokens in ${data.metrics.elapsed_sec}s)`),
-          kvRow("INT8 Wire Compression", `${data.metrics.compression_ratio}x (${data.metrics.wire_bytes_int8.toLocaleString()} B vs ${data.metrics.wire_bytes_fp32.toLocaleString()} B)`),
-          kvRow("Residual-Delta PoI Audit", `cos=${data.audit.cosine_similarity}, rel_l2=${data.audit.relative_l2_error} → ${data.audit.passed ? "PASSED" : "FRAUD DETECTED"}`, data.audit.passed ? "mono" : "mono"),
-          kvRow("TicketBroker Payouts", `${data.settlement.payouts.length} winning lottery tickets settled on-chain`)
-        ];
-        for (const p of data.settlement.payouts) {
-          rows.push(kvRow(`  ↳ ${p.workerKey}`, `+${p.faceValueShard} SHARD (tx ${p.txHash.slice(0, 14)}…)`, "mono"));
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop() || "";
+
+          for (const part of parts) {
+            const line = part.trim();
+            if (!line.startsWith("data:")) continue;
+            const ev = JSON.parse(line.slice(5).trim());
+
+            if (ev.type === "start") {
+              document.getElementById("live-edge-in").textContent = `${ev.prompt_tokens} prompt tokens encoded`;
+              pulseStage("box-edge-in", "arr-0", 260);
+              for (const s of ev.stages) {
+                document.getElementById(`layers-stage-${s.stage_id}`).textContent =
+                  `Layers ${s.start_layer}–${s.end_layer - 1} (${s.size_mb} MB)`;
+              }
+            } else if (ev.type === "token") {
+              outputEl.textContent = ev.full_text;
+              pipelineStatus.textContent = `Token #${ev.step + 1} hopped Stage 0 → Stage 1 → Stage 2`;
+              document.getElementById("live-edge-out").textContent = `${ev.step + 1} tokens assembled`;
+
+              // Animate each hop with live ms + INT8 packet bytes
+              ev.hops.forEach((h, idx) => {
+                setTimeout(() => {
+                  pulseStage(`box-stage-${h.stage_id}`, `arr-${h.stage_id + 1}`, 160);
+                  document.getElementById(`live-stage-${h.stage_id}`).textContent =
+                    `${h.compute_ms} ms · ${h.wire_bytes.toLocaleString()} B\nreceipt #${h.receipt}`;
+                  const lbl = document.getElementById(`arr-${h.stage_id}-lbl`);
+                  if (lbl) lbl.textContent = `${h.wire_bytes}B`;
+                }, idx * 45);
+              });
+              setTimeout(() => pulseStage("box-edge-out", null, 180), 140);
+
+              // Append to Token Assembly Tape
+              const prev = tapeEl.querySelector(".tok-chip.newest");
+              if (prev) prev.classList.remove("newest");
+              const chip = document.createElement("span");
+              chip.className = "tok-chip newest";
+              chip.textContent = ev.token_text.replace(/\n/g, "↵");
+              const hopSummary = ev.hops.map((h) => `${h.node_id}: ${h.compute_ms}ms (${h.wire_bytes}B)`).join(" → ");
+              chip.title = `Token #${ev.step + 1} (id=${ev.token_id})\n${hopSummary}`;
+              tapeEl.appendChild(chip);
+              tapeEl.scrollTop = tapeEl.scrollHeight;
+            } else if (ev.type === "done") {
+              pipelineStatus.textContent =
+                `Complete: ${ev.metrics.generated_tokens} tokens @ ${ev.metrics.tokens_per_sec} tok/s (${ev.metrics.compression_ratio}× INT8 compression)`;
+
+              // Highlight final settlement status on each stage box
+              document.getElementById("box-stage-0").classList.add("ok");
+              document.getElementById("box-stage-2").classList.add("ok");
+              document.getElementById("badge-stage-0").textContent = "+1 SHARD";
+              document.getElementById("badge-stage-2").textContent = "+1 SHARD";
+
+              if (ev.audit.passed) {
+                document.getElementById("box-stage-1").classList.add("ok");
+                document.getElementById("badge-stage-1").textContent = "+1 SHARD";
+                verifierBar.className = "verifier-bar ok";
+                verifierPill.className = "pill ok";
+                verifierPill.textContent = "PoI PASSED";
+                verifierText.textContent =
+                  `Stage 1 honest (cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error}) — 3 TicketBroker payouts settled on-chain!`;
+              } else {
+                document.getElementById("box-stage-1").classList.add("danger");
+                document.getElementById("badge-stage-1").className = "pill danger";
+                document.getElementById("badge-stage-1").textContent = "SLASHED!";
+                verifierBar.className = "verifier-bar danger";
+                verifierPill.className = "pill danger";
+                verifierPill.textContent = "FRAUD SLASHED";
+                verifierText.textContent =
+                  `Cheater caught (cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error}) — StakingCourt slashed 200 SHARD (+100 SHARD verifier bounty)!`;
+              }
+
+              const rows = [
+                kvRow("Throughput", `${ev.metrics.tokens_per_sec} tok/s (${ev.metrics.generated_tokens} tokens in ${ev.metrics.elapsed_sec}s)`),
+                kvRow("INT8 Compression", `${ev.metrics.compression_ratio}× (${ev.metrics.wire_bytes_int8.toLocaleString()} B vs ${ev.metrics.wire_bytes_fp32.toLocaleString()} B)`),
+                kvRow("Residual-Delta PoI", `cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error} → ${ev.audit.passed ? "PASSED" : "FRAUD DETECTED"}`, "mono")
+              ];
+              for (const p of ev.settlement.payouts) {
+                rows.push(kvRow(`TicketBroker → ${p.workerKey}`, `+${p.faceValueShard} SHARD (tx ${p.txHash.slice(0, 14)}…)`, "mono"));
+              }
+              if (ev.settlement.slash_event) {
+                const s = ev.settlement.slash_event;
+                rows.push(
+                  kvRow(
+                    "StakingCourt Slash",
+                    s.ok ? `SLASHED ${s.workerKey}! tx ${s.txHash.slice(0, 14)}…` : `${s.workerKey} already slashed (0 stake)`,
+                    "mono"
+                  )
+                );
+              }
+              telemetryEl.replaceChildren(...rows);
+              renderState(ev.chain_state);
+            }
+          }
         }
-        if (data.settlement.slash_event) {
-          const s = data.settlement.slash_event;
-          rows.push(
-            kvRow(
-              "StakingCourt Slash Event",
-              s.ok ? `SLASHED ${s.workerKey}! tx ${s.txHash.slice(0, 14)}…` : `${s.workerKey} already slashed (0 stake)`,
-              "mono"
-            )
-          );
-        }
-        telemetryEl.replaceChildren(...rows);
-        renderState(data.chain_state);
       } catch (err) {
         outputEl.textContent = `Error: ${err.message}`;
+        pipelineStatus.textContent = "Execution failed";
       } finally {
         sendBtn.disabled = false;
       }

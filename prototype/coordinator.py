@@ -34,6 +34,8 @@ class AuditRecord:
     x_in_history: torch.Tensor
     y_payload: Dict[str, object]
     receipt: Dict[str, object]
+    compute_ms: float = 0.0
+    wire_bytes: int = 0
 
 
 @dataclass
@@ -171,6 +173,8 @@ class PipelineCoordinator:
                     x_in_history=full_stage_input.clone(),
                     y_payload=resp["y_payload"],
                     receipt=resp["receipt"],
+                    compute_ms=float(resp.get("compute_ms", 0.0)),
+                    wire_bytes=int(payload["wire_bytes"]),
                 )
             )
             hidden = unpack_tensor(resp["y_payload"])
@@ -306,3 +310,52 @@ class PipelineCoordinator:
             tokens.append(next_tok)
 
         return tokens, stats
+
+    def generate_stream(
+        self,
+        session_id: str,
+        prompt_ids: List[int],
+        max_new_tokens: int,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+        repetition_penalty: float = 1.15,
+        eos_token_ids: Optional[List[int]] = None,
+    ):
+        """
+        Generator yielding `(step_idx, next_tok, step_hops, stats)` after each
+        token completes its hop across all K sharded worker nodes.
+        """
+        eos_set = set(eos_token_ids or self.manifest.get("eos_token_ids", []))
+        stats = PipelineStats()
+        tokens = list(prompt_ids)
+
+        for step in range(max_new_tokens):
+            rec_start = len(stats.audit_records)
+            step_input = (
+                torch.tensor([prompt_ids], dtype=torch.long)
+                if step == 0
+                else torch.tensor([[tokens[-1]]], dtype=torch.long)
+            )
+            logits = self.forward_tokens(session_id, step_input, stats=stats)
+            next_tok = self._sample_next_token(
+                logits[0, -1],
+                tokens,
+                temperature=temperature,
+                top_p=top_p,
+                repetition_penalty=repetition_penalty,
+            )
+            step_recs = stats.audit_records[rec_start:]
+            step_hops = [
+                {
+                    "stage_id": r.stage_id,
+                    "node_id": r.node_id,
+                    "compute_ms": round(r.compute_ms, 1),
+                    "wire_bytes": r.wire_bytes,
+                    "receipt": str(r.receipt.get("signature", ""))[:12],
+                }
+                for r in step_recs
+            ]
+            if next_tok in eos_set:
+                break
+            tokens.append(next_tok)
+            yield step, next_tok, step_hops, stats

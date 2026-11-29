@@ -25,7 +25,7 @@ from typing import Any, Dict, List
 import tiktoken
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 from tokenizers import Tokenizer
 
@@ -271,6 +271,142 @@ def chat(req: ChatRequest) -> Dict[str, Any]:
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=traceback.format_exc()) from exc
+
+
+@app.post("/api/chat/stream")
+def chat_stream(req: ChatRequest) -> StreamingResponse:
+    """
+    Server-Sent Events (SSE) endpoint streaming each token as it hops across
+    Stage 0 -> Stage 1 -> Stage 2, followed by Residual-Delta PoI audit and
+    live Ethereum L2 settlement.
+    """
+    prompt = req.prompt.strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="Prompt cannot be empty")
+    max_tokens = max(4, min(64, req.max_tokens))
+
+    def event_gen():
+        stage1_worker_key = "cheater1" if req.use_cheater else "worker1"
+        coord = _get_coordinator(req.use_cheater)
+        prompt_ids = _encode_chat(prompt)
+        session_id = f"dapp-stream-{int(time.time() * 1000)}"
+        t0 = time.perf_counter()
+
+        stages_meta = [
+            {
+                "stage_id": s["stage_id"],
+                "start_layer": s["start_layer"],
+                "end_layer": s["end_layer"],
+                "size_mb": round(s["size_bytes"] / 1e6, 1),
+                "ipfs_cid": s["ipfs_cid"],
+            }
+            for s in _manifest.get("stages", [])
+        ]
+        yield f"data: {json.dumps({'type': 'start', 'model': _model_id, 'prompt_tokens': len(prompt_ids), 'stages': stages_meta, 'use_cheater': req.use_cheater})}\n\n"
+
+        generated_ids: List[int] = []
+        last_stats = None
+
+        for step, tok_id, step_hops, stats in coord.generate_stream(
+            session_id,
+            prompt_ids,
+            max_new_tokens=max_tokens,
+            temperature=req.temperature,
+            top_p=req.top_p,
+            repetition_penalty=req.repetition_penalty,
+        ):
+            generated_ids.append(tok_id)
+            last_stats = stats
+            tok_text = _decode_tokens([tok_id])
+            full_text = (
+                _decode_tokens(generated_ids).strip()
+                if _arch == "qwen2"
+                else _decode_tokens(prompt_ids + generated_ids)
+            )
+            yield f"data: {json.dumps({'type': 'token', 'step': step, 'token_id': tok_id, 'token_text': tok_text, 'full_text': full_text, 'hops': step_hops})}\n\n"
+
+        elapsed = time.perf_counter() - t0
+        actual_gen_tokens = max(1, len(generated_ids))
+
+        # Residual-Delta PoI audit on Stage 1
+        verifier = _get_verifier()
+        assert last_stats is not None
+        stage1_rec = [r for r in last_stats.audit_records if r.stage_id == 1][-1]
+        audit = verifier.audit_hop(
+            stage_id=1,
+            node_id=stage1_rec.node_id,
+            x_in_full_history=stage1_rec.x_in_history,
+            reported_y_payload=stage1_rec.y_payload,
+            step_slice_len=stage1_rec.step_slice_len,
+        )
+
+        payouts = []
+        slash_event = None
+        for wkey in ("worker0", "worker2"):
+            payouts.append(_run_bridge("pay", wkey, "1.0", str(_next_nonce())))
+        if audit.passed:
+            payouts.append(_run_bridge("pay", stage1_worker_key, "1.0", str(_next_nonce())))
+        else:
+            slash_event = _run_bridge("slash", stage1_worker_key)
+
+        chain_state = _run_bridge("state")
+        compression = last_stats.uncompressed_fp32_bytes / max(1, last_stats.total_wire_bytes)
+        tps = round(actual_gen_tokens / max(1e-6, elapsed), 1)
+
+        with _stats_lock:
+            _network_stats["total_prompts"] += 1
+            _network_stats["total_tokens"] += actual_gen_tokens
+            _network_stats["total_audits"] += 1
+            if audit.passed:
+                _network_stats["audits_passed"] += 1
+            elif slash_event and slash_event.get("ok"):
+                _network_stats["slashes_executed"] += 1
+            n = _network_stats["total_prompts"]
+            _network_stats["avg_tps"] = round(
+                ((_network_stats["avg_tps"] * (n - 1)) + tps) / n, 1
+            )
+            _network_stats["recent_events"].append(
+                {
+                    "ts": int(time.time()),
+                    "promptPreview": prompt[:48],
+                    "tokens": actual_gen_tokens,
+                    "tps": tps,
+                    "stage1Node": audit.node_id,
+                    "poiPassed": audit.passed,
+                    "relL2": round(audit.relative_l2_error, 4),
+                    "payoutTxs": len(payouts),
+                    "slashed": bool(slash_event and slash_event.get("ok")),
+                }
+            )
+
+        done_payload = {
+            "type": "done",
+            "metrics": {
+                "generated_tokens": actual_gen_tokens,
+                "elapsed_sec": round(elapsed, 2),
+                "tokens_per_sec": tps,
+                "wire_bytes_int8": last_stats.total_wire_bytes,
+                "wire_bytes_fp32": last_stats.uncompressed_fp32_bytes,
+                "compression_ratio": round(compression, 2),
+            },
+            "audit": {
+                "stage_id": audit.stage_id,
+                "node_id": audit.node_id,
+                "cosine_similarity": round(audit.cosine_similarity, 6),
+                "relative_l2_error": round(audit.relative_l2_error, 6),
+                "passed": audit.passed,
+                "slash_recommended": audit.slash_recommended,
+                "reason": audit.reason,
+            },
+            "settlement": {
+                "payouts": payouts,
+                "slash_event": slash_event,
+            },
+            "chain_state": chain_state,
+        }
+        yield f"data: {json.dumps(done_payload)}\n\n"
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream")
 
 
 def _chat_impl(req: ChatRequest) -> Dict[str, Any]:

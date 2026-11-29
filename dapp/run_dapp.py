@@ -242,7 +242,31 @@ def main() -> None:
             assert oai["object"] == "chat.completion"
             assert len(oai["dapp_ai"]["tx_hashes"]) == 3
 
-            # 5. Live Network Explorer telemetry endpoint check
+            # 5. Live SSE Token-by-Token Pipeline Stream (/api/chat/stream) check
+            stream_req = urllib.request.Request(
+                f"{base_url}/api/chat/stream",
+                data=json.dumps({"prompt": "Say hi in 5 words.", "max_tokens": 10}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            stream_tokens = 0
+            stream_done = False
+            with urllib.request.urlopen(stream_req, timeout=120.0) as sr:
+                for raw_line in sr:
+                    line = raw_line.decode("utf-8").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    ev = json.loads(line[5:].strip())
+                    if ev["type"] == "token":
+                        assert len(ev["hops"]) == 3
+                        stream_tokens += 1
+                    elif ev["type"] == "done":
+                        assert ev["audit"]["passed"] is True
+                        stream_done = True
+            print(f"\n[SSE Visualizer /api/chat/stream] streamed {stream_tokens} tokens (3 hops/tok) -> done={stream_done}")
+            assert stream_tokens > 0 and stream_done
+
+            # 6. Live Network Explorer telemetry endpoint check
             with urllib.request.urlopen(f"{base_url}/api/network") as r:
                 net = json.loads(r.read().decode("utf-8"))
             print(
@@ -250,7 +274,7 @@ def main() -> None:
                 f"prompts={net['metrics']['total_prompts']} | slashes={net['metrics']['slashes_executed']}"
             )
             assert net["nodesOnline"] == 4
-            assert net["metrics"]["total_prompts"] == 3
+            assert net["metrics"]["total_prompts"] == 4
             assert net["metrics"]["slashes_executed"] == 1
 
             print("\n" + "=" * 72)
