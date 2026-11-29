@@ -368,10 +368,16 @@
           <form id="chat-form">
             <textarea id="prompt-input" aria-label="Prompt">Hello, how are you? Explain decentralized AI in two sentences.</textarea>
             <div class="controls">
-              <label class="toggle">
-                <input type="checkbox" id="cheater-toggle">
-                <span>Inject <strong>Cheating Worker</strong> on Stage 1 (skips 2 layers → triggers on-chain slash)</span>
-              </label>
+              <div style="display:flex; flex-wrap:wrap; gap:0.85rem; align-items:center;">
+                <label class="toggle">
+                  <input type="checkbox" id="visualizer-toggle" checked>
+                  <span>Live pipeline visualizer</span>
+                </label>
+                <label class="toggle">
+                  <input type="checkbox" id="cheater-toggle">
+                  <span>Inject <strong>Cheating Worker</strong> on Stage 1 (skips 2 layers → slash)</span>
+                </label>
+              </div>
               <button id="send-btn" type="submit">Run Distributed Inference</button>
             </div>
           </form>
@@ -415,6 +421,7 @@
     const sendBtn = document.getElementById("send-btn");
     const form = document.getElementById("chat-form");
     const cheaterToggle = document.getElementById("cheater-toggle");
+    const visualizerToggle = document.getElementById("visualizer-toggle");
     const pipelineStatus = document.getElementById("pipeline-status");
     const verifierBar = document.getElementById("verifier-bar");
     const verifierText = document.getElementById("verifier-text");
@@ -517,23 +524,41 @@
       e.preventDefault();
       sendBtn.disabled = true;
       const useCheater = cheaterToggle.checked;
+      const useVisualizer = visualizerToggle.checked;
       resetPipelineVisuals(useCheater);
-      outputEl.textContent = "";
+      outputEl.textContent = useVisualizer ? "" : "Running in fast mode (visualizer off)…";
       tapeEl.replaceChildren();
-      pipelineStatus.textContent = "Splitting prompt & streaming activations across 3 workers…";
+      pipelineStatus.textContent = useVisualizer
+        ? "Splitting prompt & streaming activations across 3 workers…"
+        : "Fast mode — running /api/chat without per-token animations…";
 
       try {
+        const reqBody = JSON.stringify({
+          prompt: document.getElementById("prompt-input").value,
+          max_tokens: 48,
+          temperature: 0.7,
+          top_p: 0.9,
+          repetition_penalty: 1.15,
+          use_cheater: useCheater
+        });
+
+        if (!useVisualizer) {
+          const res = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: reqBody
+          });
+          const ev = await res.json();
+          if (!res.ok) throw new Error(ev.detail || `HTTP ${res.status}`);
+          outputEl.textContent = ev.full_text;
+          renderFinalSettlement(ev);
+          return;
+        }
+
         const res = await fetch("/api/chat/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: document.getElementById("prompt-input").value,
-            max_tokens: 48,
-            temperature: 0.7,
-            top_p: 0.9,
-            repetition_penalty: 1.15,
-            use_cheater: useCheater
-          })
+          body: reqBody
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
@@ -588,54 +613,7 @@
               tapeEl.appendChild(chip);
               tapeEl.scrollTop = tapeEl.scrollHeight;
             } else if (ev.type === "done") {
-              pipelineStatus.textContent =
-                `Complete: ${ev.metrics.generated_tokens} tokens @ ${ev.metrics.tokens_per_sec} tok/s (${ev.metrics.compression_ratio}× INT8 compression)`;
-
-              // Highlight final settlement status on each stage box
-              document.getElementById("box-stage-0").classList.add("ok");
-              document.getElementById("box-stage-2").classList.add("ok");
-              document.getElementById("badge-stage-0").textContent = "+1 SHARD";
-              document.getElementById("badge-stage-2").textContent = "+1 SHARD";
-
-              if (ev.audit.passed) {
-                document.getElementById("box-stage-1").classList.add("ok");
-                document.getElementById("badge-stage-1").textContent = "+1 SHARD";
-                verifierBar.className = "verifier-bar ok";
-                verifierPill.className = "pill ok";
-                verifierPill.textContent = "PoI PASSED";
-                verifierText.textContent =
-                  `Stage 1 honest (cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error}) — 3 TicketBroker payouts settled on-chain!`;
-              } else {
-                document.getElementById("box-stage-1").classList.add("danger");
-                document.getElementById("badge-stage-1").className = "pill danger";
-                document.getElementById("badge-stage-1").textContent = "SLASHED!";
-                verifierBar.className = "verifier-bar danger";
-                verifierPill.className = "pill danger";
-                verifierPill.textContent = "FRAUD SLASHED";
-                verifierText.textContent =
-                  `Cheater caught (cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error}) — StakingCourt slashed 200 SHARD (+100 SHARD verifier bounty)!`;
-              }
-
-              const rows = [
-                kvRow("Throughput", `${ev.metrics.tokens_per_sec} tok/s (${ev.metrics.generated_tokens} tokens in ${ev.metrics.elapsed_sec}s)`),
-                kvRow("INT8 Compression", `${ev.metrics.compression_ratio}× (${ev.metrics.wire_bytes_int8.toLocaleString()} B vs ${ev.metrics.wire_bytes_fp32.toLocaleString()} B)`),
-                kvRow("Residual-Delta PoI", `cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error} → ${ev.audit.passed ? "PASSED" : "FRAUD DETECTED"}`, "mono")
-              ];
-              for (const p of ev.settlement.payouts) {
-                rows.push(kvRow(`TicketBroker → ${p.workerKey}`, `+${p.faceValueShard} SHARD (tx ${p.txHash.slice(0, 14)}…)`, "mono"));
-              }
-              if (ev.settlement.slash_event) {
-                const s = ev.settlement.slash_event;
-                rows.push(
-                  kvRow(
-                    "StakingCourt Slash",
-                    s.ok ? `SLASHED ${s.workerKey}! tx ${s.txHash.slice(0, 14)}…` : `${s.workerKey} already slashed (0 stake)`,
-                    "mono"
-                  )
-                );
-              }
-              telemetryEl.replaceChildren(...rows);
-              renderState(ev.chain_state);
+              renderFinalSettlement(ev);
             }
           }
         }
@@ -646,6 +624,56 @@
         sendBtn.disabled = false;
       }
     });
+
+    function renderFinalSettlement(ev) {
+      pipelineStatus.textContent =
+        `Complete: ${ev.metrics.generated_tokens} tokens @ ${ev.metrics.tokens_per_sec} tok/s (${ev.metrics.compression_ratio}× INT8 compression)`;
+
+      document.getElementById("box-stage-0").classList.add("ok");
+      document.getElementById("box-stage-2").classList.add("ok");
+      document.getElementById("badge-stage-0").textContent = "+1 SHARD";
+      document.getElementById("badge-stage-2").textContent = "+1 SHARD";
+
+      if (ev.audit.passed) {
+        document.getElementById("box-stage-1").classList.add("ok");
+        document.getElementById("badge-stage-1").textContent = "+1 SHARD";
+        verifierBar.className = "verifier-bar ok";
+        verifierPill.className = "pill ok";
+        verifierPill.textContent = "PoI PASSED";
+        verifierText.textContent =
+          `Stage 1 honest (cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error}) — 3 TicketBroker payouts settled on-chain!`;
+      } else {
+        document.getElementById("box-stage-1").classList.add("danger");
+        document.getElementById("badge-stage-1").className = "pill danger";
+        document.getElementById("badge-stage-1").textContent = "SLASHED!";
+        verifierBar.className = "verifier-bar danger";
+        verifierPill.className = "pill danger";
+        verifierPill.textContent = "FRAUD SLASHED";
+        verifierText.textContent =
+          `Cheater caught (cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error}) — StakingCourt slashed 200 SHARD (+100 SHARD verifier bounty)!`;
+      }
+
+      const rows = [
+        kvRow("Throughput", `${ev.metrics.tokens_per_sec} tok/s (${ev.metrics.generated_tokens} tokens in ${ev.metrics.elapsed_sec}s)`),
+        kvRow("INT8 Compression", `${ev.metrics.compression_ratio}× (${ev.metrics.wire_bytes_int8.toLocaleString()} B vs ${ev.metrics.wire_bytes_fp32.toLocaleString()} B)`),
+        kvRow("Residual-Delta PoI", `cos=${ev.audit.cosine_similarity}, rel_l2=${ev.audit.relative_l2_error} → ${ev.audit.passed ? "PASSED" : "FRAUD DETECTED"}`, "mono")
+      ];
+      for (const p of ev.settlement.payouts) {
+        rows.push(kvRow(`TicketBroker → ${p.workerKey}`, `+${p.faceValueShard} SHARD (tx ${p.txHash.slice(0, 14)}…)`, "mono"));
+      }
+      if (ev.settlement.slash_event) {
+        const s = ev.settlement.slash_event;
+        rows.push(
+          kvRow(
+            "StakingCourt Slash",
+            s.ok ? `SLASHED ${s.workerKey}! tx ${s.txHash.slice(0, 14)}…` : `${s.workerKey} already slashed (0 stake)`,
+            "mono"
+          )
+        );
+      }
+      telemetryEl.replaceChildren(...rows);
+      renderState(ev.chain_state);
+    }
 
     refreshState();
   </script>
