@@ -23,6 +23,7 @@ from safetensors.torch import load_file
 
 from model import EdgeModule, ModelConfig
 from quant import pack_tensor, unpack_tensor
+from qwen_model import Qwen2Config, Qwen2EdgeModule
 
 
 @dataclass
@@ -53,13 +54,18 @@ class PipelineCoordinator:
     ) -> None:
         self.shard_dir = shard_dir
         self.manifest = json.loads((shard_dir / "manifest.json").read_text())
-        self.config = ModelConfig.from_dict(self.manifest["config"])
+        self.arch: str = self.manifest.get("arch", "gpt2")
         self.num_stages = len(self.manifest["stages"])
         self.stage_peers = {k: list(v) for k, v in stage_peers.items()}
         self.active_peer_idx: Dict[int, int] = {k: 0 for k in stage_peers}
         self.use_int8 = use_int8
 
-        self.edge = EdgeModule(self.config)
+        if self.arch == "qwen2":
+            self.config = Qwen2Config.from_dict(self.manifest["config"])
+            self.edge = Qwen2EdgeModule(self.config)
+        else:
+            self.config = ModelConfig.from_dict(self.manifest["config"])
+            self.edge = EdgeModule(self.config)
         self.edge.load_state_dict(load_file(str(shard_dir / self.manifest["edge"]["file"])))
         self.edge.eval()
 
@@ -67,7 +73,7 @@ class PipelineCoordinator:
         self._boundary_buffers: Dict[str, Dict[int, List[torch.Tensor]]] = {}
         self._session_lengths: Dict[str, int] = {}
 
-    def _post_json(self, base_url: str, path: str, body: dict, timeout: float = 5.0) -> dict:
+    def _post_json(self, base_url: str, path: str, body: dict, timeout: float = 30.0) -> dict:
         data = json.dumps(body).encode("utf-8")
         req = urllib.request.Request(
             f"{base_url}{path}",
@@ -206,6 +212,97 @@ class PipelineCoordinator:
                 stats=stats,
             )
             next_tok = int(torch.argmax(logits[0, -1]).item())
+            tokens.append(next_tok)
+
+        return tokens, stats
+
+    @staticmethod
+    def _sample_next_token(
+        logits: torch.Tensor,
+        generated_ids: List[int],
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+        repetition_penalty: float = 1.15,
+    ) -> int:
+        scores = logits.to(torch.float32).clone()
+
+        # Repetition penalty (Keskar et al.): penalize already-seen tokens
+        if repetition_penalty > 1.0 and generated_ids:
+            unique_ids = set(generated_ids)
+            for tid in unique_ids:
+                if 0 <= tid < scores.numel():
+                    if scores[tid] > 0:
+                        scores[tid] /= repetition_penalty
+                    else:
+                        scores[tid] *= repetition_penalty
+
+        if temperature <= 1e-5:
+            return int(torch.argmax(scores).item())
+
+        scores = scores / temperature
+        probs = torch.softmax(scores, dim=-1)
+
+        if 0.0 < top_p < 1.0:
+            sorted_probs, sorted_indices = torch.sort(probs, descending=True)
+            cum_probs = torch.cumsum(sorted_probs, dim=-1)
+            mask = cum_probs > top_p
+            mask[0] = False  # Always keep at least the top token
+            sorted_probs[mask] = 0.0
+            sorted_probs = sorted_probs / sorted_probs.sum()
+            picked = int(torch.multinomial(sorted_probs, num_samples=1).item())
+            return int(sorted_indices[picked].item())
+
+        return int(torch.multinomial(probs, num_samples=1).item())
+
+    def generate(
+        self,
+        session_id: str,
+        prompt_ids: List[int],
+        max_new_tokens: int,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+        repetition_penalty: float = 1.15,
+        eos_token_ids: Optional[List[int]] = None,
+        on_step=None,
+    ) -> Tuple[List[int], PipelineStats]:
+        """Generate tokens with repetition penalty, temperature, top-p sampling, and EOS stop."""
+        eos_set = set(eos_token_ids or self.manifest.get("eos_token_ids", []))
+        stats = PipelineStats()
+        tokens = list(prompt_ids)
+
+        logits = self.forward_tokens(
+            session_id,
+            torch.tensor([prompt_ids], dtype=torch.long),
+            stats=stats,
+        )
+        next_tok = self._sample_next_token(
+            logits[0, -1],
+            tokens,
+            temperature=temperature,
+            top_p=top_p,
+            repetition_penalty=repetition_penalty,
+        )
+        if next_tok in eos_set:
+            return tokens, stats
+        tokens.append(next_tok)
+
+        for step in range(1, max_new_tokens):
+            if on_step is not None:
+                on_step(step)
+            logits = self.forward_tokens(
+                session_id,
+                torch.tensor([[next_tok]], dtype=torch.long),
+                stats=stats,
+            )
+            next_tok = self._sample_next_token(
+                logits[0, -1],
+                tokens,
+                temperature=temperature,
+                top_p=top_p,
+                repetition_penalty=repetition_penalty,
+            )
+            if next_tok in eos_set:
+                break
             tokens.append(next_tok)
 
         return tokens, stats

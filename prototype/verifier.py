@@ -16,6 +16,7 @@ from safetensors.torch import load_file
 from ipfs_utils import compute_cid
 from model import ModelConfig, TransformerStage
 from quant import unpack_tensor
+from qwen_model import Qwen2Config, Qwen2Stage
 
 
 @dataclass
@@ -46,15 +47,23 @@ class ProofOfInferenceVerifier:
         self.tau_cos = tau_cos
         self.tau_rel = tau_rel
         self.manifest = json.loads((shard_dir / "manifest.json").read_text())
-        self.config = ModelConfig.from_dict(self.manifest["config"])
-        self._stages: Dict[int, TransformerStage] = {}
+        self.arch: str = self.manifest.get("arch", "gpt2")
+        self.config = (
+            Qwen2Config.from_dict(self.manifest["config"])
+            if self.arch == "qwen2"
+            else ModelConfig.from_dict(self.manifest["config"])
+        )
+        self._stages: Dict[int, torch.nn.Module] = {}
 
-    def _get_stage(self, stage_id: int) -> TransformerStage:
+    def _get_stage(self, stage_id: int) -> torch.nn.Module:
         if stage_id not in self._stages:
             meta = self.manifest["stages"][stage_id]
             shard_path = self.shard_dir / meta["file"]
             assert compute_cid(shard_path) == meta["ipfs_cid"], "Canonical shard CID corrupted!"
-            stage = TransformerStage(self.config, meta["start_layer"], meta["end_layer"])
+            if self.arch == "qwen2":
+                stage: torch.nn.Module = Qwen2Stage(self.config, meta["start_layer"], meta["end_layer"])
+            else:
+                stage = TransformerStage(self.config, meta["start_layer"], meta["end_layer"])
             stage.load_state_dict(load_file(str(shard_path)))
             stage.eval()
             self._stages[stage_id] = stage

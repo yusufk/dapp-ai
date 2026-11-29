@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import List
@@ -65,31 +66,44 @@ def post_json(url: str, payload: dict, timeout: float = 60.0) -> dict:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"HTTP {e.code} from {url}: {body}") from e
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Launch the full-stack local dapp-ai stack")
     parser.add_argument("--smoke-test", action="store_true", help="Run automated E2E test and exit")
+    parser.add_argument("--model", choices=["qwen", "gpt2"], default="qwen", help="Sharded model to serve (default: qwen)")
     parser.add_argument("--port", type=int, default=None, help="Web server port (default: 8787 interactive, 8788 smoke-test)")
     args = parser.parse_args()
     web_port = args.port or (8788 if args.smoke_test else 8787)
+    worker_base_port = 18400 if args.smoke_test else 18300
     base_url = f"http://127.0.0.1:{web_port}"
 
-    # Ensure pretrained GPT-2 shards exist
-    if not (SHARD_DIR / "manifest.json").exists():
-        print("[0] Sharding pretrained GPT-2...")
-        subprocess.run([sys.executable, str(PROTO_DIR / "shard_gpt2.py")], check=True)
+    shard_dir = PROTO_DIR / ("shards_qwen" if args.model == "qwen" else "shards_gpt2")
+    if not (shard_dir / "manifest.json").exists():
+        sharder_script = "shard_qwen.py" if args.model == "qwen" else "shard_gpt2.py"
+        print(f"[0] Sharding pretrained {args.model}...")
+        subprocess.run([sys.executable, str(PROTO_DIR / sharder_script)], check=True)
+
+    run_env = {
+        **os.environ,
+        "CI": "true",
+        "DAPP_SHARD_DIR": str(shard_dir),
+        "DAPP_WORKER_BASE_PORT": str(worker_base_port),
+    }
 
     procs: List[subprocess.Popen] = []
     try:
-        hh_env = {**os.environ, "CI": "true"}
         print("[1/4] Starting local Hardhat Ethereum node on 127.0.0.1:8545...")
         hh_proc = subprocess.Popen(
             ["npx", "hardhat", "node", "--hostname", "127.0.0.1", "--port", "8545"],
             cwd=str(CONTRACTS_DIR),
-            env=hh_env,
+            env=run_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -101,16 +115,16 @@ def main() -> None:
         subprocess.run(
             ["npx", "hardhat", "run", str(DAPP_DIR / "deploy_local.js"), "--network", "localhost"],
             cwd=str(CONTRACTS_DIR),
-            env=hh_env,
+            env=run_env,
             check=True,
         )
 
-        print("[3/4] Starting 4 pretrained GPT-2 shard worker processes...")
+        print(f"[3/4] Starting 4 pretrained {args.model} shard worker processes...")
         worker_specs = [
-            (0, 18300, "gpt2-node-0", 0),
-            (1, 18301, "gpt2-node-1", 0),
-            (2, 18302, "gpt2-node-2", 0),
-            (1, 18303, "gpt2-node-1-cheater", 2),
+            (0, worker_base_port, f"{args.model}-node-0", 0),
+            (1, worker_base_port + 1, f"{args.model}-node-1", 0),
+            (2, worker_base_port + 2, f"{args.model}-node-2", 0),
+            (1, worker_base_port + 3, f"{args.model}-node-1-cheater", 2),
         ]
         for stage, port, node_id, cheat in worker_specs:
             p = subprocess.Popen(
@@ -118,7 +132,7 @@ def main() -> None:
                     sys.executable,
                     str(PROTO_DIR / "worker.py"),
                     "--shards",
-                    str(SHARD_DIR),
+                    str(shard_dir),
                     "--stage",
                     str(stage),
                     "--port",
@@ -139,6 +153,7 @@ def main() -> None:
         print(f"[4/4] Starting dApp Web Server on {base_url}...")
         srv = subprocess.Popen(
             [sys.executable, str(DAPP_DIR / "server.py"), "--port", str(web_port)],
+            env=run_env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -162,10 +177,14 @@ def main() -> None:
             honest = post_json(
                 f"{base_url}/api/chat",
                 {
-                    "prompt": "Decentralized AI owned by ordinary people will",
-                    "max_tokens": 16,
+                    "prompt": "Hello, how are you?",
+                    "max_tokens": 32,
+                    "temperature": 0.7,
+                    "top_p": 0.9,
+                    "repetition_penalty": 1.15,
                     "use_cheater": False,
                 },
+                timeout=120.0,
             )
             print(f"\n[Honest Chat] {honest['full_text']!r}")
             print(
@@ -187,10 +206,11 @@ def main() -> None:
             cheat = post_json(
                 f"{base_url}/api/chat",
                 {
-                    "prompt": "Decentralized AI owned by ordinary people will",
-                    "max_tokens": 12,
+                    "prompt": "Hello, how are you?",
+                    "max_tokens": 8,
                     "use_cheater": True,
                 },
+                timeout=120.0,
             )
             print(
                 f"\n[Cheater Chat] PoI Audit: cos={cheat['audit']['cosine_similarity']}, "
@@ -211,10 +231,11 @@ def main() -> None:
             oai = post_json(
                 f"{base_url}/v1/chat/completions",
                 {
-                    "model": "openai-community/gpt2",
-                    "messages": [{"role": "user", "content": "Open source AI models belong to"}],
-                    "max_tokens": 12,
+                    "model": init_state["model"]["modelName"],
+                    "messages": [{"role": "user", "content": "What is decentralized AI in one sentence?"}],
+                    "max_tokens": 32,
                 },
+                timeout=120.0,
             )
             print(f"\n[OpenAI /v1/chat/completions] assistant: {oai['choices'][0]['message']['content']!r}")
             print(f"  Settled {len(oai['dapp_ai']['tx_hashes'])} on-chain TicketBroker txs via OpenAI API")

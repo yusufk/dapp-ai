@@ -24,6 +24,7 @@ from safetensors.torch import load_file
 from ipfs_utils import compute_cid
 from model import KVCache, ModelConfig, TransformerStage
 from quant import hash_payload, pack_tensor, unpack_tensor
+from qwen_model import Qwen2Config, Qwen2Stage
 
 
 class ShardWorkerEngine:
@@ -37,7 +38,7 @@ class ShardWorkerEngine:
         cheat_skip_layers: int = 0,
     ) -> None:
         manifest = json.loads((shard_dir / "manifest.json").read_text())
-        self.config = ModelConfig.from_dict(manifest["config"])
+        self.arch: str = manifest.get("arch", "gpt2")
         stage_meta = manifest["stages"][stage_id]
         self.stage_id = stage_id
         self.node_id = node_id
@@ -51,11 +52,20 @@ class ShardWorkerEngine:
                 f"Shard CID mismatch for stage {stage_id}: expected {self.expected_cid}, got {actual_cid}"
             )
 
-        self.stage = TransformerStage(
-            self.config,
-            start_layer=stage_meta["start_layer"],
-            end_layer=stage_meta["end_layer"],
-        )
+        if self.arch == "qwen2":
+            self.config = Qwen2Config.from_dict(manifest["config"])
+            self.stage = Qwen2Stage(
+                self.config,
+                start_layer=stage_meta["start_layer"],
+                end_layer=stage_meta["end_layer"],
+            )
+        else:
+            self.config = ModelConfig.from_dict(manifest["config"])
+            self.stage = TransformerStage(
+                self.config,
+                start_layer=stage_meta["start_layer"],
+                end_layer=stage_meta["end_layer"],
+            )
         self.stage.load_state_dict(load_file(str(shard_path)))
         self.stage.eval()
 

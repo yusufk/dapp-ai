@@ -170,7 +170,7 @@
   <header>
     <div>
       <h1>dapp-ai — Decentralized Sharded LLM Swarm</h1>
-      <div class="subtitle">Pretrained GPT-2 (3 IPFS Shards) + Residual-Delta Proof-of-Inference + Ethereum L2 Smart Contracts</div>
+      <div class="subtitle">Sharded Open-Weights LLM (3 IPFS Shards) + Residual-Delta Proof-of-Inference + Ethereum L2 Smart Contracts</div>
     </div>
     <div style="display:flex; gap:1rem; align-items:center;">
       <a href="/network" style="color:var(--accent); font-weight:600; font-size:0.9rem; text-decoration:none;">Network Explorer ↗</a>
@@ -183,7 +183,7 @@
       <div class="card">
         <h2>Distributed Inference Prompt</h2>
         <form id="chat-form">
-          <textarea id="prompt-input" aria-label="Prompt">Decentralized artificial intelligence allows ordinary people to</textarea>
+          <textarea id="prompt-input" aria-label="Prompt">Hello, how are you? Explain decentralized AI in two sentences.</textarea>
           <div class="controls">
             <label class="toggle">
               <input type="checkbox" id="cheater-toggle">
@@ -296,7 +296,10 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             prompt: document.getElementById("prompt-input").value,
-            max_tokens: 24,
+            max_tokens: 48,
+            temperature: 0.7,
+            top_p: 0.9,
+            repetition_penalty: 1.15,
             use_cheater: document.getElementById("cheater-toggle").checked
           })
         });

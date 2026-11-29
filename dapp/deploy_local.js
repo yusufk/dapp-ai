@@ -17,14 +17,24 @@ const { ethers } = require(path.resolve(__dirname, "../contracts/node_modules/ha
 async function main() {
   const [dao, user, worker0, worker1, worker2, cheater1, verifier] = await ethers.getSigners();
 
-  // Load real GPT-2 IPFS manifest if present, else fallback placeholders
-  const manifestPath = path.resolve(__dirname, "../prototype/shards_gpt2/manifest.json");
+  // Load active model IPFS manifest (Qwen2.5-0.5B-Instruct by default if sharded, else GPT-2)
+  const shardDirEnv = process.env.DAPP_SHARD_DIR;
+  const qwenManifest = path.resolve(__dirname, "../prototype/shards_qwen/manifest.json");
+  const gpt2Manifest = path.resolve(__dirname, "../prototype/shards_gpt2/manifest.json");
+  const manifestPath = shardDirEnv
+    ? path.resolve(shardDirEnv, "manifest.json")
+    : fs.existsSync(qwenManifest)
+      ? qwenManifest
+      : gpt2Manifest;
+
   let modelName = "openai-community/gpt2";
+  let licenseId = "MIT";
   let edgeCid = "bafybeiedgeplaceholder";
   let stageCids = ["bafybeistage0", "bafybeistage1", "bafybeistage2"];
   if (fs.existsSync(manifestPath)) {
     const m = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     modelName = m.model_id;
+    licenseId = m.license_id || "MIT";
     edgeCid = m.edge.ipfs_cid;
     stageCids = m.stages.map((s) => s.ipfs_cid);
   }
@@ -45,8 +55,8 @@ async function main() {
   const broker = await TicketBroker.deploy(await token.getAddress());
   await broker.waitForDeployment();
 
-  // Register real GPT-2 manifest on-chain (tau_cos=500 bps = 0.05, tau_rel=2000 bps = 0.20)
-  const regTx = await registry.registerModel(modelName, "MIT", edgeCid, stageCids, 500, 2000);
+  // Register active model manifest on-chain (tau_cos=500 bps = 0.05, tau_rel=2000 bps = 0.20)
+  const regTx = await registry.registerModel(modelName, licenseId, edgeCid, stageCids, 500, 2000);
   await regTx.wait();
   const modelId = await registry.modelIds(0);
 

@@ -24,7 +24,7 @@ def compute_cid(file_path: Path) -> str:
                 capture_output=True,
                 text=True,
                 check=True,
-                timeout=10,
+                timeout=60,
             )
             cid = proc.stdout.strip()
             if cid:
