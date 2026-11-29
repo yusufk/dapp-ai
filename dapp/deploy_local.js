@@ -86,6 +86,7 @@ async function main() {
   await (await token.connect(user).approve(await broker.getAddress(), escrowAmt)).wait();
   await (await broker.connect(user).deposit(escrowAmt)).wait();
 
+  const nodePrefix = modelName.toLowerCase().includes("qwen") ? "qwen" : "gpt2";
   const deployment = {
     rpcUrl: "http://127.0.0.1:8545",
     modelId,
@@ -101,10 +102,10 @@ async function main() {
     accounts: {
       dao: { address: dao.address, index: 0 },
       user: { address: user.address, index: 1 },
-      worker0: { address: worker0.address, index: 2, stage: 0, nodeId: "gpt2-node-0" },
-      worker1: { address: worker1.address, index: 3, stage: 1, nodeId: "gpt2-node-1" },
-      worker2: { address: worker2.address, index: 4, stage: 2, nodeId: "gpt2-node-2" },
-      cheater1: { address: cheater1.address, index: 5, stage: 1, nodeId: "gpt2-node-1-cheater" },
+      worker0: { address: worker0.address, index: 2, stage: 0, nodeId: `${nodePrefix}-node-0` },
+      worker1: { address: worker1.address, index: 3, stage: 1, nodeId: `${nodePrefix}-node-1` },
+      worker2: { address: worker2.address, index: 4, stage: 2, nodeId: `${nodePrefix}-node-2` },
+      cheater1: { address: cheater1.address, index: 5, stage: 1, nodeId: `${nodePrefix}-node-1-cheater` },
       verifier: { address: verifier.address, index: 6 },
     },
   };
