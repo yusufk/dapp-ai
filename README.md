@@ -5,6 +5,8 @@
 
 A research whitepaper and working end-to-end prototype for a decentralized application (dApp) enabling community-hosted, community-owned Large Language Models (LLMs), complete with a drop-in OpenAI-compatible `/v1/chat/completions` API.
 
+![dapp-ai Live Sharded LLM Pipeline Visualizer](./docs/screenshot.png)
+
 ## Progress & Roadmap
 
 | Phase | Milestone | Status | Details |
